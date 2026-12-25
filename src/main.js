@@ -149,11 +149,12 @@
   const clean = s => s.replace(/\s*[([][^)\]]*(deluxe|remaster|edition|version|expanded|anniversary|bonus|explicit|mono|stereo)[^)\]]*[)\]]/gi, "")
     .replace(/\s+-\s+(single|ep|.*remaster.*|.*edition.*)$/i, "").trim();
   const plain = s => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s\(\d+\)/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-  // The graphite pressing comes first, then colored and marbled ones, then the pressing most people own.
+  // The graphite pressing comes first, then marbled ones, then other colors, then the pressing most people own.
   const isGraphite = r => (r.formats || []).some(f => /graphite/i.test([f.text, ...(f.descriptions || [])].join(" ")));
   const COLORS = /\b(red|blue|green|yellow|orange|purple|violet|pink|white|cream|ivory|bone|gold|golden|silver|bronze|copper|gr[ae]y|smoke|clear|transparent|translucent|turquoise|teal|aqua|cyan|mint|olive|lime|amber|brown|tan|beige|magenta|lavender|lilac|maroon|burgundy|crimson|coral|peach|colou?red|multi-?colou?r(ed)?|marbled?|splatter|swirl|galaxy|tie-dye|glitter|glow|smoky|opaque)\b/i;
   const isColored = r => (r.formats || []).some(f => COLORS.test((f.text || "").replace(/\b(clear|opaque|white|gold|silver|red|blue|green|yellow|orange) (labels?|sleeves?|vinyl labels?|stamps?|stickers?|print|text|letters)\b/gi, "").replace(/\b(opaque|solid) black\b|\bblack opaque\b/gi, "")));
-  const tier = r => isGraphite(r) ? 0 : isColored(r) ? 1 : 2;
+  const isMarbled = r => (r.formats || []).some(f => /marbl|splatter|swirl|smok[ey]|galaxy|tie-dye|multi-?colou?r|tri-?colou?r/i.test(f.text || ""));
+  const tier = r => isGraphite(r) ? 0 : isMarbled(r) ? 1 : isColored(r) ? 2 : 3;
   const order = (a, b) => a.rank - b.rank || b.score - a.score;
   async function searchDiscogs(song, alive, onFirst) {
     const album = clean(song.album);
@@ -162,7 +163,7 @@
     const all = (found.results || []).filter(r => { const t = plain(r.title || ""); return t.includes(want) && t.includes(who); })
       .sort((a, b) => tier(a) - tier(b) || (b.community?.have || 0) - (a.community?.have || 0));
     // Leave room for the popular ones, in case no colored pressing has a usable photo
-    const special = all.filter(r => tier(r) < 2).slice(0, 6), hits = [...special, ...all.filter(r => tier(r) === 2).slice(0, 8 - special.length)];
+    const special = all.filter(r => tier(r) < 3).slice(0, 6), hits = [...special, ...all.filter(r => tier(r) === 3).slice(0, 8 - special.length)];
     const out = [];
     for (const [rank, h] of hits.entries()) {
       if (!alive()) return null;
@@ -201,16 +202,16 @@
     song = s; choices = []; pick = 0; shownAt = 0; const mine = ++job, alive = () => mine === job;
     const own = await load("own:" + s.id); if (!alive()) return;
     if (own) { choices = [{ url: own, own: true }]; return showChoice(); }
-    const kept = await load("dg:" + s.id); if (!alive()) return;
+    const kept = await load("dg2:" + s.id); if (!alive()) return;
     if (kept && Date.now() - kept.at < SIX_HOURS) { choices = kept.list; shownAt = kept.at; return choices.length ? showChoice() : showNone("No photo of this record on Discogs. You can add your own."); }
-    if (kept) drop("dg:" + s.id);
+    if (kept) drop("dg2:" + s.id);
     if (!ls.get("token")) return showNone("Add a Discogs token to find the real record, or use your own photo.");
     if (!ui.isShown()) { song = null; return; } // don't search while hidden
     showNone("Looking for the real record…");
     try {
       const list = await searchDiscogs(s, alive, first => { if (alive()) { choices = first; shownAt = Date.now(); showChoice(); } }); if (!alive() || !list) return;
       const now = choices[pick]?.url;
-      choices = list; shownAt = Date.now(); save("dg:" + s.id, { at: shownAt, list });
+      choices = list; shownAt = Date.now(); save("dg2:" + s.id, { at: shownAt, list });
       if (list.length) { pick = Math.max(0, pick && list.findIndex(c => c.url === now)); if (list[pick].url === now) text(); else showChoice(); } else { note = "No photo of this record on Discogs. You can add your own."; text(); }
     } catch (e) { if (!alive()) return;
       note = { badtoken: "Discogs didn't accept that token. Paste a new one under Discogs token.", busy: "Discogs is busy. Skip back to this song in a minute." }[e.message] || "Couldn't reach Discogs. Skip back to this song to try again."; if (e.message === "badtoken") tell(note, true); text(); }

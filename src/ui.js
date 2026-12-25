@@ -405,7 +405,15 @@ function rvLoadArtwork(url) {
     const img = new Image();
     img.crossOrigin = "anonymous";
     img.onload = () => resolve(img);
-    img.onerror = () => resolve(null);
+    img.onerror = async () => {
+      // A copy cached from an ordinary <img> may not be readable, so ask for a fresh one.
+      if (img.src.startsWith("blob:")) return resolve(null);
+      try {
+        img.src = URL.createObjectURL(await (await fetch(url, { cache: "reload" })).blob());
+      } catch {
+        resolve(null);
+      }
+    };
     img.src = url;
   });
 }
@@ -447,6 +455,11 @@ function rvFreeBox(img, root, host, both) {
       r = range.getBoundingClientRect();
     }
     if (r.width && r.height && !hits(cover, r, -1)) others.push(r);
+  }
+  // The playback bar, which themes may float over the page
+  for (const el of document.querySelectorAll('[data-testid="now-playing-bar"], [data-testid="now-playing-widget"]')) {
+    const r = el.getBoundingClientRect();
+    if (r.width && !root.contains(el) && !el.contains(root) && !hits(cover, r, -1)) others.push(r);
   }
   const cx = cover.left + cover.width / 2;
   const cy = cover.top + cover.height / 2;
@@ -614,7 +627,7 @@ img[data-rv-cover] { opacity: 0 !important; }
 /* Album colors behind Spotify's own full screen and panel */
 [data-rv-tint] { isolation: isolate; }
 [data-rv-clear] { background: none !important; }
-[data-rv-hide] { opacity: 0 !important; }
+[data-rv-clear-before]::before, [data-rv-clear-after]::after { background: none !important; }
 .rv-bg { position: absolute; inset: 0; z-index: -1; overflow: hidden; border-radius: inherit; pointer-events: none; container-type: size; background: #0c0c0c; }
 [data-rv-tint="panel"] > .rv-bg { filter: brightness(.68); } /* small grey text here */
 .rv-bg::after { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent 55%, rgb(0 0 0 / .35)); }
@@ -792,6 +805,7 @@ function createRealVinylUI(engine) {
     placeTimer = setTimeout(() => {
       for (let el = mounted?.host; el; el = el === mounted.root ? null : el.parentElement) if (el.scrollTop > 2) return;
       place();
+      if (undoTint) clearWashes();
     }, 120);
   };
   const resizes = new ResizeObserver(() => { place(); placeSoon(); });
@@ -871,24 +885,39 @@ function createRealVinylUI(engine) {
   let undoTint = null;
   let needsRecord = false;
 
-  /* Puts the background behind everything in the surface, and takes away what would cover it. */
-  function showTint(on) {
-    if (on === !!undoTint) return;
-    if (!on) return undoTint(), (undoTint = null);
-    const { root, host, surface } = mounted;
-    const marks = [];
-    const mark = (el, name, value = "") => (el.setAttribute(name, value), marks.push([el, name]));
+  const paints = (style) => style.backgroundImage !== "none" || !/^(transparent|rgba\(.*, 0\))$/.test(style.backgroundColor);
+  /* Everything about as large as the surface that Spotify paints a color or gradient on. */
+  function washes(root) {
     const area = root.getBoundingClientRect();
-    for (let el = host; el && el !== root; el = el.parentElement) {
-      if (!el.hasAttribute("data-rv-frame")) mark(el, "data-rv-clear");
-      // Spotify may paint its own background in an empty layer next to the content.
-      for (const next of el.parentElement.children) {
-        if (next === el || next.textContent.trim() || next.querySelector("img, video, button, input")) continue;
-        const r = next.getBoundingClientRect();
-        if (r.width >= area.width * 0.9 && r.height >= area.height * 0.9) mark(next, "data-rv-hide");
+    const found = [];
+    for (const el of [root, ...root.querySelectorAll("*")]) {
+      if (el.closest(".rv-bg, .rv-overlay") || el.matches("img, video, canvas, svg *, button")) continue;
+      const r = el.getBoundingClientRect();
+      // Around the cover, or a layer of its own as large as the surface. Cards beside the cover keep their color.
+      const share = el.contains(mounted.host) ? 0.5 : 0.9;
+      if (r.width < area.width * Math.max(0.7, share) || r.height < area.height * share) continue;
+      for (const [part, name] of [["", "data-rv-clear"], ["::before", "data-rv-clear-before"], ["::after", "data-rv-clear-after"]]) {
+        const style = getComputedStyle(el, part || null);
+        if ((!part || style.content !== "none") && paints(style)) found.push([el, name]);
       }
     }
-    mark(root, "data-rv-tint", surface);
+    return found;
+  }
+
+  /* Puts the background behind everything in the surface, and takes away what would cover it. */
+  function clearWashes() {
+    for (const [el, name] of washes(mounted.root)) if (!el.hasAttribute(name)) el.setAttribute(name, ""), undoTint.marks.push([el, name]);
+  }
+  function showTint(on) {
+    if (!on) {
+      undoTint?.();
+      undoTint = null;
+      return;
+    }
+    if (undoTint) return clearWashes();
+    const { root, surface } = mounted;
+    const marks = [[root, "data-rv-tint"]];
+    root.setAttribute("data-rv-tint", surface);
     const madeRelative = getComputedStyle(root).position === "static";
     if (madeRelative) root.style.position = "relative";
     root.append(backdrop);
@@ -897,6 +926,8 @@ function createRealVinylUI(engine) {
       if (madeRelative) root.style.position = "";
       for (const [el, name] of marks) el.removeAttribute(name);
     };
+    undoTint.marks = marks;
+    clearWashes();
   }
 
   async function applyTint() {
@@ -1107,6 +1138,7 @@ function createRealVinylUI(engine) {
       `note: ${engine.getState().note}`,
       `track: ${track ? [...track.artIds].join(", ") || "no artwork ids" : "none"}`,
       `surfaces: ${RV_SURFACES.map((s) => `${s.name}=${!!s.find()}`).join(", ")}`,
+      `background: ${backdrop.isConnected ? `on, ${backdrop.children.length} layer(s)` : "off"}; still painted: ${mounted ? washes(mounted.root).map(([el, n]) => `${path(el).split(" < ")[0]} ${n}`).join(", ") || "nothing" : "-"}`,
       ...big.slice(0, 12).map((el) => {
         const r = el.getBoundingClientRect();
         return `- ${el.tagName.toLowerCase()} ${Math.round(r.width)}x${Math.round(r.height)} at ${Math.round(r.left)},${Math.round(r.top)} art ${rvArtId(el.currentSrc || el.src) || "none"}\n  ${path(el)}`;

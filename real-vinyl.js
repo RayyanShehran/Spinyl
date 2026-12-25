@@ -149,11 +149,12 @@
   const clean = s => s.replace(/\s*[([][^)\]]*(deluxe|remaster|edition|version|expanded|anniversary|bonus|explicit|mono|stereo)[^)\]]*[)\]]/gi, "")
     .replace(/\s+-\s+(single|ep|.*remaster.*|.*edition.*)$/i, "").trim();
   const plain = s => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s\(\d+\)/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-  // The graphite pressing comes first, then colored and marbled ones, then the pressing most people own.
+  // The graphite pressing comes first, then marbled ones, then other colors, then the pressing most people own.
   const isGraphite = r => (r.formats || []).some(f => /graphite/i.test([f.text, ...(f.descriptions || [])].join(" ")));
   const COLORS = /\b(red|blue|green|yellow|orange|purple|violet|pink|white|cream|ivory|bone|gold|golden|silver|bronze|copper|gr[ae]y|smoke|clear|transparent|translucent|turquoise|teal|aqua|cyan|mint|olive|lime|amber|brown|tan|beige|magenta|lavender|lilac|maroon|burgundy|crimson|coral|peach|colou?red|multi-?colou?r(ed)?|marbled?|splatter|swirl|galaxy|tie-dye|glitter|glow|smoky|opaque)\b/i;
   const isColored = r => (r.formats || []).some(f => COLORS.test((f.text || "").replace(/\b(clear|opaque|white|gold|silver|red|blue|green|yellow|orange) (labels?|sleeves?|vinyl labels?|stamps?|stickers?|print|text|letters)\b/gi, "").replace(/\b(opaque|solid) black\b|\bblack opaque\b/gi, "")));
-  const tier = r => isGraphite(r) ? 0 : isColored(r) ? 1 : 2;
+  const isMarbled = r => (r.formats || []).some(f => /marbl|splatter|swirl|smok[ey]|galaxy|tie-dye|multi-?colou?r|tri-?colou?r/i.test(f.text || ""));
+  const tier = r => isGraphite(r) ? 0 : isMarbled(r) ? 1 : isColored(r) ? 2 : 3;
   const order = (a, b) => a.rank - b.rank || b.score - a.score;
   async function searchDiscogs(song, alive, onFirst) {
     const album = clean(song.album);
@@ -162,7 +163,7 @@
     const all = (found.results || []).filter(r => { const t = plain(r.title || ""); return t.includes(want) && t.includes(who); })
       .sort((a, b) => tier(a) - tier(b) || (b.community?.have || 0) - (a.community?.have || 0));
     // Leave room for the popular ones, in case no colored pressing has a usable photo
-    const special = all.filter(r => tier(r) < 2).slice(0, 6), hits = [...special, ...all.filter(r => tier(r) === 2).slice(0, 8 - special.length)];
+    const special = all.filter(r => tier(r) < 3).slice(0, 6), hits = [...special, ...all.filter(r => tier(r) === 3).slice(0, 8 - special.length)];
     const out = [];
     for (const [rank, h] of hits.entries()) {
       if (!alive()) return null;
@@ -201,16 +202,16 @@
     song = s; choices = []; pick = 0; shownAt = 0; const mine = ++job, alive = () => mine === job;
     const own = await load("own:" + s.id); if (!alive()) return;
     if (own) { choices = [{ url: own, own: true }]; return showChoice(); }
-    const kept = await load("dg:" + s.id); if (!alive()) return;
+    const kept = await load("dg2:" + s.id); if (!alive()) return;
     if (kept && Date.now() - kept.at < SIX_HOURS) { choices = kept.list; shownAt = kept.at; return choices.length ? showChoice() : showNone("No photo of this record on Discogs. You can add your own."); }
-    if (kept) drop("dg:" + s.id);
+    if (kept) drop("dg2:" + s.id);
     if (!ls.get("token")) return showNone("Add a Discogs token to find the real record, or use your own photo.");
     if (!ui.isShown()) { song = null; return; } // don't search while hidden
     showNone("Looking for the real record…");
     try {
       const list = await searchDiscogs(s, alive, first => { if (alive()) { choices = first; shownAt = Date.now(); showChoice(); } }); if (!alive() || !list) return;
       const now = choices[pick]?.url;
-      choices = list; shownAt = Date.now(); save("dg:" + s.id, { at: shownAt, list });
+      choices = list; shownAt = Date.now(); save("dg2:" + s.id, { at: shownAt, list });
       if (list.length) { pick = Math.max(0, pick && list.findIndex(c => c.url === now)); if (list[pick].url === now) text(); else showChoice(); } else { note = "No photo of this record on Discogs. You can add your own."; text(); }
     } catch (e) { if (!alive()) return;
       note = { badtoken: "Discogs didn't accept that token. Paste a new one under Discogs token.", busy: "Discogs is busy. Skip back to this song in a minute." }[e.message] || "Couldn't reach Discogs. Skip back to this song to try again."; if (e.message === "badtoken") tell(note, true); text(); }
@@ -656,7 +657,15 @@ function rvLoadArtwork(url) {
     const img = new Image();
     img.crossOrigin = "anonymous";
     img.onload = () => resolve(img);
-    img.onerror = () => resolve(null);
+    img.onerror = async () => {
+      // A copy cached from an ordinary <img> may not be readable, so ask for a fresh one.
+      if (img.src.startsWith("blob:")) return resolve(null);
+      try {
+        img.src = URL.createObjectURL(await (await fetch(url, { cache: "reload" })).blob());
+      } catch {
+        resolve(null);
+      }
+    };
     img.src = url;
   });
 }
@@ -698,6 +707,11 @@ function rvFreeBox(img, root, host, both) {
       r = range.getBoundingClientRect();
     }
     if (r.width && r.height && !hits(cover, r, -1)) others.push(r);
+  }
+  // The playback bar, which themes may float over the page
+  for (const el of document.querySelectorAll('[data-testid="now-playing-bar"], [data-testid="now-playing-widget"]')) {
+    const r = el.getBoundingClientRect();
+    if (r.width && !root.contains(el) && !el.contains(root) && !hits(cover, r, -1)) others.push(r);
   }
   const cx = cover.left + cover.width / 2;
   const cy = cover.top + cover.height / 2;
@@ -865,7 +879,7 @@ img[data-rv-cover] { opacity: 0 !important; }
 /* Album colors behind Spotify's own full screen and panel */
 [data-rv-tint] { isolation: isolate; }
 [data-rv-clear] { background: none !important; }
-[data-rv-hide] { opacity: 0 !important; }
+[data-rv-clear-before]::before, [data-rv-clear-after]::after { background: none !important; }
 .rv-bg { position: absolute; inset: 0; z-index: -1; overflow: hidden; border-radius: inherit; pointer-events: none; container-type: size; background: #0c0c0c; }
 [data-rv-tint="panel"] > .rv-bg { filter: brightness(.68); } /* small grey text here */
 .rv-bg::after { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent 55%, rgb(0 0 0 / .35)); }
@@ -1043,6 +1057,7 @@ function createRealVinylUI(engine) {
     placeTimer = setTimeout(() => {
       for (let el = mounted?.host; el; el = el === mounted.root ? null : el.parentElement) if (el.scrollTop > 2) return;
       place();
+      if (undoTint) clearWashes();
     }, 120);
   };
   const resizes = new ResizeObserver(() => { place(); placeSoon(); });
@@ -1122,24 +1137,39 @@ function createRealVinylUI(engine) {
   let undoTint = null;
   let needsRecord = false;
 
-  /* Puts the background behind everything in the surface, and takes away what would cover it. */
-  function showTint(on) {
-    if (on === !!undoTint) return;
-    if (!on) return undoTint(), (undoTint = null);
-    const { root, host, surface } = mounted;
-    const marks = [];
-    const mark = (el, name, value = "") => (el.setAttribute(name, value), marks.push([el, name]));
+  const paints = (style) => style.backgroundImage !== "none" || !/^(transparent|rgba\(.*, 0\))$/.test(style.backgroundColor);
+  /* Everything about as large as the surface that Spotify paints a color or gradient on. */
+  function washes(root) {
     const area = root.getBoundingClientRect();
-    for (let el = host; el && el !== root; el = el.parentElement) {
-      if (!el.hasAttribute("data-rv-frame")) mark(el, "data-rv-clear");
-      // Spotify may paint its own background in an empty layer next to the content.
-      for (const next of el.parentElement.children) {
-        if (next === el || next.textContent.trim() || next.querySelector("img, video, button, input")) continue;
-        const r = next.getBoundingClientRect();
-        if (r.width >= area.width * 0.9 && r.height >= area.height * 0.9) mark(next, "data-rv-hide");
+    const found = [];
+    for (const el of [root, ...root.querySelectorAll("*")]) {
+      if (el.closest(".rv-bg, .rv-overlay") || el.matches("img, video, canvas, svg *, button")) continue;
+      const r = el.getBoundingClientRect();
+      // Around the cover, or a layer of its own as large as the surface. Cards beside the cover keep their color.
+      const share = el.contains(mounted.host) ? 0.5 : 0.9;
+      if (r.width < area.width * Math.max(0.7, share) || r.height < area.height * share) continue;
+      for (const [part, name] of [["", "data-rv-clear"], ["::before", "data-rv-clear-before"], ["::after", "data-rv-clear-after"]]) {
+        const style = getComputedStyle(el, part || null);
+        if ((!part || style.content !== "none") && paints(style)) found.push([el, name]);
       }
     }
-    mark(root, "data-rv-tint", surface);
+    return found;
+  }
+
+  /* Puts the background behind everything in the surface, and takes away what would cover it. */
+  function clearWashes() {
+    for (const [el, name] of washes(mounted.root)) if (!el.hasAttribute(name)) el.setAttribute(name, ""), undoTint.marks.push([el, name]);
+  }
+  function showTint(on) {
+    if (!on) {
+      undoTint?.();
+      undoTint = null;
+      return;
+    }
+    if (undoTint) return clearWashes();
+    const { root, surface } = mounted;
+    const marks = [[root, "data-rv-tint"]];
+    root.setAttribute("data-rv-tint", surface);
     const madeRelative = getComputedStyle(root).position === "static";
     if (madeRelative) root.style.position = "relative";
     root.append(backdrop);
@@ -1148,6 +1178,8 @@ function createRealVinylUI(engine) {
       if (madeRelative) root.style.position = "";
       for (const [el, name] of marks) el.removeAttribute(name);
     };
+    undoTint.marks = marks;
+    clearWashes();
   }
 
   async function applyTint() {
@@ -1358,6 +1390,7 @@ function createRealVinylUI(engine) {
       `note: ${engine.getState().note}`,
       `track: ${track ? [...track.artIds].join(", ") || "no artwork ids" : "none"}`,
       `surfaces: ${RV_SURFACES.map((s) => `${s.name}=${!!s.find()}`).join(", ")}`,
+      `background: ${backdrop.isConnected ? `on, ${backdrop.children.length} layer(s)` : "off"}; still painted: ${mounted ? washes(mounted.root).map(([el, n]) => `${path(el).split(" < ")[0]} ${n}`).join(", ") || "nothing" : "-"}`,
       ...big.slice(0, 12).map((el) => {
         const r = el.getBoundingClientRect();
         return `- ${el.tagName.toLowerCase()} ${Math.round(r.width)}x${Math.round(r.height)} at ${Math.round(r.left)},${Math.round(r.top)} art ${rvArtId(el.currentSrc || el.src) || "none"}\n  ${path(el)}`;
