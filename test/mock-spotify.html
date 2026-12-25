@@ -22,10 +22,10 @@ h2{margin:16px 0 0;font-size:24px}.sub{color:#b3b3b3}.sec{margin-top:20px;border
 <div class=bar><div><img class=art><b class=t></b></div><div><div class=play></div><div class=prog></div></div><div></div></div><div id=fsroot></div>
 <script>
 const id=n=>'ab67616d0000b273'+String(n).repeat(24), U=n=>'https://i.scdn.co/image/'+id(n);
-const T={1:'Harbour Lights',2:'Glass Orchard',3:'Static Hymn'};let n=1,playing=true,prog=70000;const L={};
+const T={1:'Harbour Lights',2:'Glass Orchard',3:'Static Hymn'};let track='',album='',n=1,playing=true,prog=70000;const L={};
 window.notes=[];window.seeks=[];localStorage.setItem('real-vinyl:token','demo');
 window.Spicetify={Platform:{},showNotification:(m,b)=>notes.push(m),LocalStorage:{get:k=>localStorage.getItem(k),set:(k,v)=>localStorage.setItem(k,v)},Menu:{Item:class{constructor(a,b,c){window.profileItem=c}register(){}}},
-Player:{get data(){return{item:{uri:'spotify:track:'+n,metadata:{title:T[n],artist_name:n==1?'The Strokes':'The Demo Band',album_title:n==1?'Reality Awaits':T[n]+' LP',album_uri:'spotify:album:'+n,image_url:'spotify:image:ab67616d00001e02'+String(n).repeat(24)}}}},getDuration:()=>200000,getProgress:()=>prog,getProgressPercent:()=>prog/200000,isPlaying:()=>playing,seek:v=>{seeks.push(v);prog=v;setTimeout(()=>fire('onprogress'),200)},play:()=>setPlay(true),pause:()=>setPlay(false),addEventListener:(e,f)=>(L[e]??=[]).push(f)}};
+Player:{get data(){return{item:{uri:'spotify:track:'+n+track,metadata:{title:T[n],artist_name:n==1?'The Strokes':'The Demo Band',album_title:n==1?'Reality Awaits':T[n]+' LP',album_uri:'spotify:album:'+n+album,image_url:'spotify:image:ab67616d00001e02'+String(n).repeat(24)}}}},getDuration:()=>200000,getProgress:()=>prog,getProgressPercent:()=>prog/200000,isPlaying:()=>playing,seek:v=>{seeks.push(v);prog=v;setTimeout(()=>fire('onprogress'),200)},play:()=>setPlay(true),pause:()=>setPlay(false),addEventListener:(e,f)=>(L[e]??=[]).push(f)}};
 const fire=e=>L[e]?.forEach(f=>f());
 function panel(kind='new'){const a=document.querySelector('aside');a.className=kind=='old'?'NowPlayingView':'';
  const im=`<img src="${U(n)}">`;const c=kind=='old'?`<div class="card main-nowPlayingView-coverArtContainer"><div class=main-nowPlayingView-coverArt>${im}</div></div>`:`<div class=card><div data-testid=cover-art-slot><a href="#" aria-hidden=true tabindex=-1>${im}</a></div></div>`;
@@ -35,6 +35,9 @@ function panel(kind='new'){const a=document.querySelector('aside');a.className=k
 function full2(on){fsroot.innerHTML=on?`<div class=f2><div class=pane><div class=wash><i></i><button style="opacity:0">x</button></div><div class=body><b>Playlist</b><div class=tabs>◉ ▷ ♪ ⋯</div><div class=q1><div class=c9x><img src="${U(n)}"></div></div><h3>Related music videos</h3><div class=vids>${[2,3,1,2,3].map(k=>`<img src="${U(k)}">`).join('')}</div></div></div><div class=bar><div><img src="${U(n)}"><b>${T[n]}</b></div><div><div class=play></div><div class=prog></div></div><div></div></div></div>`:''}
 function full(mode){fsroot.innerHTML=mode?`<div class="fs on ${mode=='nolyr'?'nolyr':''}"><div class=over-cinema-scroll><div class=fsc><img src="${U(n)}"></div></div><div class=ly><p>First line of the song</p><p class=a>The line being sung now</p><p>The line that follows it</p><p>And one more after that</p></div><div class=fb>${T[n]}<div class=prog></div></div></div>`:''}
 function song(k,kind){n=k;panel(kind);fire('songchange')}
+// The next song as Spotify brings it in: the old cover goes, and the new one comes late, sliding and fading
+function nextSong(k,ms,early){const im=[...document.querySelectorAll('#Desktop_PanelContainer_Id .card img')][0],box=im.closest('a');track+='+';n=k;prog=0;if(!early)fire('songchange');im.remove();
+ setTimeout(()=>{if(early)fire('songchange');const s=document.createElement('span');s.style.cssText='display:block;opacity:0;transform:translateX(60px);transition:.35s';s.innerHTML=`<img src="${U(n)}">`;box.append(s);s.offsetWidth;s.style.opacity=1;s.style.transform='none';document.querySelector('aside h2').textContent=T[n]+track},ms)}
 function setPlay(p){playing=p;fire('onplaypause')}function seek(p){prog=p*200000;fire('onprogress')}
 panel();
 </script><script src=/real-vinyl.js></script>

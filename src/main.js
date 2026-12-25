@@ -267,15 +267,23 @@
   // No real photo: nothing is made up, Spotify's cover stays and the menu says why
   const showNone = why => { note = why; text(); };
 
+  let blanks = 0;
   async function update(force) {
     const s = readSong(); if (!s) { text(); return; }
     if (song && s.id === song.id && !force) { song = s; text(); return; }
-    song = s; choices = []; pick = 0; shownAt = 0; const mine = ++job, alive = () => mine === job;
+    // Spotify may tell the album a moment after the song
+    if (!s.id && blanks++ < 5) { setTimeout(update, 200); return; }
+    if (s.id) blanks = 0;
+    // The last record stays until it is known whether this one is stored, so nothing blinks
+    const clear = () => { choices = []; pick = 0; shownAt = 0; };
+    song = s; const mine = ++job, alive = () => mine === job;
     for (const [id, q] of searches) if (id !== s.id) { q.stop = true; searches.delete(id); }
     const own = await load("own:" + s.id); if (!alive()) return;
+    pick = 0;
     if (own) { choices = [{ url: own, own: true }]; return showChoice(); }
     const kept = await load("dg3:" + s.id); if (!alive()) return;
     if (kept && Date.now() - kept.at < SIX_HOURS) { choices = kept.list; shownAt = kept.at; lookAhead(); return choices.length ? showChoice() : showNone("No photo of this record on Discogs. You can add your own."); }
+    clear();
     if (kept) drop("dg3:" + s.id);
     if (!ls.get("token")) return showNone("Add a Discogs token to find the real record, or use your own photo.");
     if (!ui.isShown()) { song = null; return; } // don't search while hidden
