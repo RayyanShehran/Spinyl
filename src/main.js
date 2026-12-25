@@ -136,12 +136,53 @@
   const loadImg = (src, cross) => new Promise((res, rej) => { const i = new Image(); if (cross) i.crossOrigin = "anonymous";
     i.onload = () => res(i); i.onerror = () => rej(new Error("image")); i.src = src; });
   // Reading pixels needs permission from the image server. If it says no, go through Spicetify's own proxy (image address only, never the token).
-  const photo = async u => { try { return await loadImg(u, true); } catch { return loadImg("https://cors-proxy.spicetify.app/" + u, true); } };
-  let nextCall = 0;
+  let direct = true;
+  async function download(u) {
+    const get = async a => { const r = await fetch(a, { signal: AbortSignal.timeout(9000) }); if (!r.ok) throw new Error("image"); return r.blob(); };
+    if (direct) try { return await get(u); } catch (e) { if (e.name !== "TimeoutError" && e.message !== "image") direct = false; }
+    return get("https://cors-proxy.spicetify.app/" + u);
+  }
+
+  // ---------- judging photos, away from Spotify's own thread so nothing stutters ----------
+  // Runs findDisc and cutDisc on one photo. px: how wide the record is in the photo. dark: black vinyl.
+  async function examine(blob, find, cut, size) {
+    const img = await createImageBitmap(blob), d = find(img); if (!d || !d.ok) return null;
+    const c = cut(img, d), x = c.getContext("2d"), px = Math.round(2 * Math.min(d.a, d.b)), im = x.getImageData(0, 0, size, size), o = im.data;
+    let n = 0, light = 0, color = 0;
+    for (let j = 0; j < size; j += 6) for (let i = 0; i < size; i += 6) {
+      const r = Math.hypot(i - size / 2, j - size / 2) / (size / 2); if (r < 0.42 || r > 0.93) continue;
+      const k = (j * size + i) * 4, hi = Math.max(o[k], o[k + 1], o[k + 2]), lo = Math.min(o[k], o[k + 1], o[k + 2]); n++; light += (hi + lo) / 2; color += hi - lo;
+    }
+    // The photo is enlarged here, so bring its edges back
+    const soft = new OffscreenCanvas(size, size), y = soft.getContext("2d"); y.filter = `blur(${Math.max(0.8, size / px * 0.9)}px)`; y.drawImage(c, 0, 0);
+    const b = y.getImageData(0, 0, size, size).data;
+    for (let k = 0; k < o.length; k += 4) if (b[k + 3] === 255) for (let z = 0; z < 3; z++) o[k + z] += 0.7 * (o[k + z] - b[k + z]);
+    const out = new OffscreenCanvas(size, size); out.getContext("2d").putImageData(im, 0, 0);
+    return { image: await out.convertToBlob({ type: "image/webp", quality: 0.94 }), score: d.score, px, dark: light / n < 75 && color / n < 28 };
+  }
+  // Photos wait in one line, those of the most wanted pressing first
+  const idle = [], line = []; let broken = false;
+  const slow = job => examine(job.blob, findDisc, cutDisc, SIZE).then(job.done, () => job.done(null));
+  function hand() {
+    if (broken) return line.splice(0).forEach(slow);
+    while (idle.length && line.length) { const w = idle.pop(); w.job = line.shift(); if (!w.job.wanted()) { w.job.done(null); w.job = null; idle.push(w); continue; } w.postMessage(w.job.blob); }
+  }
+  try {
+    const code = `const SIZE=${SIZE},document={createElement:()=>new OffscreenCanvas(1,1)};${findDisc};${cutDisc};${examine};
+      onmessage=async({data})=>{try{postMessage(await examine(data,findDisc,cutDisc,SIZE))}catch(e){postMessage(null)}}`;
+    const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+    for (let i = 0; i < Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 4) - 2)); i++) { const w = new Worker(url); idle.push(w);
+      w.onmessage = ({ data }) => { w.job?.done(data); w.job = null; idle.push(w); hand(); };
+      w.onerror = () => { broken = true; if (w.job) slow(w.job); w.job = null; hand(); }; }
+  } catch { broken = true; }
+  const inspect = (blob, rank, wanted) => new Promise(done => { const at = line.findIndex(j => j.rank > rank); line.splice(at < 0 ? line.length : at, 0, { blob, rank, wanted, done }); hand(); });
+  const asText = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
+
+  const calls = []; // Discogs allows 60 a minute, in any rhythm
   async function discogs(path, params) {
     const token = ls.get("token"); if (!token) throw new Error("token");
-    const wait = nextCall - Date.now(); nextCall = Math.max(Date.now(), nextCall) + 1100; // stay under 60 a minute
-    if (wait > 0) await new Promise(r => setTimeout(r, wait));
+    for (;;) { while (calls.length && performance.now() - calls[0] > 61e3) calls.shift(); if (calls.length < 54) break; await new Promise(r => setTimeout(r, 500)); }
+    calls.push(performance.now());
     const r = await fetch(`https://api.discogs.com${path}?${new URLSearchParams({ ...params, token })}`);
     if (r.status === 401) throw new Error("badtoken"); if (r.status === 429) throw new Error("busy");
     if (!r.ok) throw new Error("discogs"); return r.json();
@@ -149,34 +190,59 @@
   const clean = s => s.replace(/\s*[([][^)\]]*(deluxe|remaster|edition|version|expanded|anniversary|bonus|explicit|mono|stereo)[^)\]]*[)\]]/gi, "")
     .replace(/\s+-\s+(single|ep|.*remaster.*|.*edition.*)$/i, "").trim();
   const plain = s => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s\(\d+\)/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-  // The graphite pressing comes first, then marbled ones, then other colors, then the pressing most people own.
-  const isGraphite = r => (r.formats || []).some(f => /graphite/i.test([f.text, ...(f.descriptions || [])].join(" ")));
-  const COLORS = /\b(red|blue|green|yellow|orange|purple|violet|pink|white|cream|ivory|bone|gold|golden|silver|bronze|copper|gr[ae]y|smoke|clear|transparent|translucent|turquoise|teal|aqua|cyan|mint|olive|lime|amber|brown|tan|beige|magenta|lavender|lilac|maroon|burgundy|crimson|coral|peach|colou?red|multi-?colou?r(ed)?|marbled?|splatter|swirl|galaxy|tie-dye|glitter|glow|smoky|opaque)\b/i;
-  const isColored = r => (r.formats || []).some(f => COLORS.test((f.text || "").replace(/\b(clear|opaque|white|gold|silver|red|blue|green|yellow|orange) (labels?|sleeves?|vinyl labels?|stamps?|stickers?|print|text|letters)\b/gi, "").replace(/\b(opaque|solid) black\b|\bblack opaque\b/gi, "")));
-  const isMarbled = r => (r.formats || []).some(f => /marbl|splatter|swirl|smok[ey]|galaxy|tie-dye|multi-?colou?r|tri-?colou?r/i.test(f.text || ""));
-  const tier = r => isGraphite(r) ? 0 : isMarbled(r) ? 1 : isColored(r) ? 2 : 3;
-  const order = (a, b) => a.rank - b.rank || b.score - a.score;
+  // Colored pressings come first, the most owned one at the top. Black ones are for when no colored one has a usable photo.
+  const COLORS = /\b(graphite|red|blue|green|yellow|orange|purple|violet|pink|white|cream|ivory|bone|gold|golden|silver|bronze|copper|gr[ae]y|smoke|clear|transparent|translucent|turquoise|teal|aqua|cyan|mint|olive|lime|amber|brown|tan|beige|magenta|lavender|lilac|maroon|burgundy|crimson|coral|peach|colou?red|multi-?colou?r(ed)?|marbled?|splatter|swirl|galaxy|tie-dye|glitter|glow|smoky|opaque)\b/i;
+  const isColored = r => (r.formats || []).some(f => COLORS.test((f.text || "").replace(/\b(clear|opaque|white|gold|silver|red|blue|green|yellow|orange) (labels?|sleeves?|vinyl labels?|stamps?|stickers?|print|text|letters)\b/gi, "").replace(/[^,;/&+]*\bblack\b[^,;/&+]*/gi, m => m.replace(/\b(opaque|solid|translucent|transparent|clear|ice|glitter|smoky?|marbled?|galaxy|swirl)\b/gi, ""))));
+  const SMALL = 230; // a record this few pixels wide looks bad on screen
+  // Calls onFirst as soon as the best record is known. The rest is for "Try another photo".
   async function searchDiscogs(song, alive, onFirst) {
     const album = clean(song.album);
     const found = await discogs("/database/search", { type: "release", format: "Vinyl", artist: song.artist, release_title: album, per_page: 100 });
     const want = plain(album), who = plain(song.artist);
     const all = (found.results || []).filter(r => { const t = plain(r.title || ""); return t.includes(want) && t.includes(who); })
-      .sort((a, b) => tier(a) - tier(b) || (b.community?.have || 0) - (a.community?.have || 0));
-    // Leave room for the popular ones, in case no colored pressing has a usable photo
-    const special = all.filter(r => tier(r) < 3).slice(0, 6), hits = [...special, ...all.filter(r => tier(r) === 3).slice(0, 8 - special.length)];
-    const out = [];
-    for (const [rank, h] of hits.entries()) {
-      if (!alive()) return null;
-      const rel = await discogs("/releases/" + h.id, {});
-      for (const im of (rel.images || []).filter(i => i.uri).slice(0, 12)) {
-        if (!alive()) return null;
-        try { const el = await photo(im.uri), d = findDisc(el);
-          if (d && d.ok) out.push({ url: cutDisc(el, d).toDataURL("image/webp", 0.9), score: d.score, rank: isGraphite(rel) ? -1 : rank, link: rel.uri }); } catch {}
-      }
-      if (out.length >= 6) break;
-      if (out.length && onFirst) { onFirst(out.slice().sort(order)); onFirst = null; } // no need to wait for the less wanted pressings
-    }
-    return out.sort(order);
+      .sort((a, b) => (b.community?.have || 0) - (a.community?.have || 0));
+    const colored = all.filter(isColored).slice(0, 6), hits = [...colored, ...all.filter(r => !isColored(r)).slice(0, 4)];
+    const results = hits.map(() => null); let first = null, next = 0;
+    const kind = o => o.px < SMALL ? 2 : o.dark ? 1 : 0, order = (a, b) => kind(a) - kind(b) || a.rank - b.rank || b.score + b.px / 600 - a.score - a.px / 600;
+    const best = () => {
+      for (let i = 0; i < hits.length; i++) { const r = results[i]; if (!r) return null;
+        const o = r[0]; if (o && kind(o) <= (i < colored.length ? 0 : 1)) return o; }
+      return results.flat().sort(order)[0] || null;
+    };
+    const check = async i => {
+      const rel = await discogs("/releases/" + hits[i].id, {});
+      const got = []; let settle; const settled = new Promise(r => settle = r);
+      const done = () => { results[i] = got.sort(order); if (!first && (first = best()) && alive()) onFirst?.([first]); settle(); };
+      Promise.all((rel.images || []).filter(m => m.uri).slice(0, 10).map(async m => {
+        try {
+          const o = await inspect(await download(m.uri), i, () => alive() && (!first || i <= first.rank)); if (!o) return;
+          got.push({ url: await asText(o.image), score: o.score, px: o.px, dark: o.dark, rank: i, link: rel.uri });
+          // Sharp, whole and in color: no need to wait for the release's other photos
+          if (!o.dark && o.px > 400 && o.score > 1.9) done();
+        } catch {}
+      })).then(done);
+      await settled;
+    };
+    // Three releases at a time, none started once a record is found
+    await Promise.all([1, 2, 3].map(async () => { while (alive() && !first && next < hits.length) await check(next++); }));
+    if (!alive()) return null;
+    return first ? [first, ...results.flat().filter(o => o && o !== first).sort(order)].slice(0, 8) : [];
+  }
+  // One search per album, shared by the song that plays and the look ahead
+  const searches = new Map();
+  function lookUp(s) {
+    let q = searches.get(s.id); if (q) return q;
+    q = { stop: false }; searches.set(s.id, q);
+    q.first = new Promise(res => { q.all = searchDiscogs(s, () => !q.stop, res).then(list => { if (list) save("dg3:" + s.id, { at: Date.now(), list }); return list; }).finally(() => { res(null); if (searches.get(s.id) === q) searches.delete(s.id); }); });
+    q.all.catch(() => {});
+    return q;
+  }
+  // Finds the record of the next album in the queue, so it is there when its song starts
+  async function lookAhead() {
+    if (!song || !ls.get("token") || searches.size) return;
+    const next = (S.Queue?.nextTracks || []).slice(0, 10).map(t => asSong(t.contextTrack || t)).find(s => s && s.album && s.artist && s.id !== song.id);
+    if (!next || await load("own:" + next.id)) return; const kept = await load("dg3:" + next.id);
+    if ((!kept || Date.now() - kept.at > SIX_HOURS / 2) && !searches.size) lookUp(next);
   }
 
   // ---------- the record on screen ----------
@@ -185,12 +251,17 @@
   const tell = (msg, bad) => { try { S.showNotification(msg, !!bad); } catch {} };
 
   let song = null, choices = [], pick = 0, note = "", job = 0, shownAt = 0, photos = 0;
-  const readSong = () => { const t = S.Player.data?.item || S.Player.data?.track; if (!t) return null; const m = t.metadata || {};
+  const readSong = () => asSong(S.Player.data?.item || S.Player.data?.track);
+  const asSong = t => { if (!t) return null; const m = t.metadata || {};
     const art = m.image_xlarge_url || m.image_large_url || m.image_url || "";
     return { title: m.title || t.name || "", artist: (m.artist_name || t.artists?.[0]?.name || ""), album: m.album_title || t.album?.name || "",
       id: m.album_uri || t.album?.uri || m.album_title || "", art: art.replace("spotify:image:", "https://i.scdn.co/image/") }; };
 
-  function paint(src) { disc.dataset.photo = ++photos; dctx.clearRect(0, 0, SIZE, SIZE); dctx.drawImage(src, 0, 0, SIZE, SIZE); }
+  let shown = null;
+  function paint(src) { shown = src; disc.dataset.photo = ++photos; draw(); }
+  function draw() { dctx.imageSmoothingQuality = "high"; dctx.clearRect(0, 0, disc.width, disc.height); if (shown) dctx.drawImage(shown, 0, 0, disc.width, disc.height); }
+  // As many pixels as the screen shows, so the photo is scaled once and stays sharp while turning
+  function fit(width) { const n = Math.min(SIZE, Math.max(200, Math.round(width * devicePixelRatio))); if (Math.abs(n - disc.width) > 2) { disc.width = disc.height = n; draw(); } }
   const text = () => ui?.refresh();
   async function showChoice() { const c = choices[pick]; if (!c) return; const mine = job, i = await loadImg(c.url); if (mine === job) { paint(i); text(); } }
   // No real photo: nothing is made up, Spotify's cover stays and the menu says why
@@ -200,18 +271,21 @@
     const s = readSong(); if (!s) { text(); return; }
     if (song && s.id === song.id && !force) { song = s; text(); return; }
     song = s; choices = []; pick = 0; shownAt = 0; const mine = ++job, alive = () => mine === job;
+    for (const [id, q] of searches) if (id !== s.id) { q.stop = true; searches.delete(id); }
     const own = await load("own:" + s.id); if (!alive()) return;
     if (own) { choices = [{ url: own, own: true }]; return showChoice(); }
-    const kept = await load("dg2:" + s.id); if (!alive()) return;
-    if (kept && Date.now() - kept.at < SIX_HOURS) { choices = kept.list; shownAt = kept.at; return choices.length ? showChoice() : showNone("No photo of this record on Discogs. You can add your own."); }
-    if (kept) drop("dg2:" + s.id);
+    const kept = await load("dg3:" + s.id); if (!alive()) return;
+    if (kept && Date.now() - kept.at < SIX_HOURS) { choices = kept.list; shownAt = kept.at; lookAhead(); return choices.length ? showChoice() : showNone("No photo of this record on Discogs. You can add your own."); }
+    if (kept) drop("dg3:" + s.id);
     if (!ls.get("token")) return showNone("Add a Discogs token to find the real record, or use your own photo.");
     if (!ui.isShown()) { song = null; return; } // don't search while hidden
     showNone("Looking for the real record…");
     try {
-      const list = await searchDiscogs(s, alive, first => { if (alive()) { choices = first; shownAt = Date.now(); showChoice(); } }); if (!alive() || !list) return;
+      const q = lookUp(s), first = await q.first; if (!alive()) return;
+      if (first) { choices = first; shownAt = Date.now(); showChoice(); }
+      const list = await q.all; if (!alive() || !list) return;
       const now = choices[pick]?.url;
-      choices = list; shownAt = Date.now(); save("dg2:" + s.id, { at: shownAt, list });
+      choices = list; shownAt = Date.now(); lookAhead();
       if (list.length) { pick = Math.max(0, pick && list.findIndex(c => c.url === now)); if (list[pick].url === now) text(); else showChoice(); } else { note = "No photo of this record on Discogs. You can add your own."; text(); }
     } catch (e) { if (!alive()) return;
       note = { badtoken: "Discogs didn't accept that token. Paste a new one under Discogs token.", busy: "Discogs is busy. Skip back to this song in a minute." }[e.message] || "Couldn't reach Discogs. Skip back to this song to try again."; if (e.message === "badtoken") tell(note, true); text(); }
@@ -230,11 +304,12 @@
   setInterval(() => { if (choices.length && !choices[pick]?.own && shownAt && Date.now() - shownAt >= SIX_HOURS) update(true); }, 60e3);
 
   // ---------- motion ----------
+  const SPIN = 80; // degrees a second. A real record does 200, which looks hectic at this size
   let ang = 0, vel = 0, last = performance.now();
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     if (ui.isShown()) {
-      const on = S.Player.isPlaying(); vel += ((on ? 200 : 0) - vel) * (1 - Math.exp(-dt / (on ? 0.35 : 0.6))); if (!on && vel < 0.4) vel = 0; // 200 degrees a second is 33 1/3 rpm
+      const on = S.Player.isPlaying(); vel += ((on ? SPIN : 0) - vel) * (1 - Math.exp(-dt / (on ? 0.35 : 0.6))); if (!on && vel < 0.4) vel = 0;
       ang = (ang + vel * dt) % 360; disc.style.transform = `rotate(${ang}deg)`;
     }
     crackle(S.Player.isPlaying() && choices.length > 0);
@@ -257,6 +332,7 @@
   ui = createRealVinylUI({
     element: disc,
     settings: ls,
+    fit,
     getState: () => { const c = choices[pick]; return {
       source: c ? (c.own ? "own" : "discogs") : "none", discogsUrl: discogsLink(c), note: c ? "" : note,
       canTryAnother: choices.length > 1, crackle: crackOn, hasToken: !!ls.get("token") }; },

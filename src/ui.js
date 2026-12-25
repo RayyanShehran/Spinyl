@@ -7,6 +7,7 @@
  *
  * engine = {
  *   element           the canvas that shows the record
+ *   fit(width)        the record is now this wide on the page
  *   settings          { get(key), set(key, text) }
  *   getState() -> { source: "discogs" | "own" | "none", discogsUrl, note,
  *                   canTryAnother, crackle, hasToken }
@@ -426,9 +427,13 @@ const RV_GROW = 1.35;
 const RV_GROW_BOTH = 1.15;
 const RV_BOTH_SHIFT = 0.66; // how far the record is out of its sleeve, as a share of its width
 
-function rvFreeBox(img, root, host, both) {
+/* How far the arm on its rest reaches past the record's right edge, as a share of its width */
+const RV_ARM_REACH = 0.045;
+
+function rvFreeBox(img, root, host, both, arm, inPanel) {
   const cover = img.getBoundingClientRect();
-  const wide = both ? 1 + RV_BOTH_SHIFT : 1;
+  const wide = (both ? 1 + RV_BOTH_SHIFT : 1);
+  const reach = arm ? RV_ARM_REACH : 0;
   const area = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
   for (let el = host; el; el = el === root ? null : el.parentElement) {
     if (el !== root && (el.hasAttribute("data-rv-frame") || getComputedStyle(el).overflow === "visible")) continue;
@@ -438,7 +443,8 @@ function rvFreeBox(img, root, host, both) {
     area.right = Math.min(area.right, r.right);
     area.bottom = Math.min(area.bottom, r.bottom);
   }
-  const gap = Math.max(6, Math.min(20, cover.width * 0.025));
+  // The panel has a scrollbar over its right edge.
+  const gap = inPanel ? 12 : Math.max(6, Math.min(20, cover.width * 0.025));
   const hits = (a, b, pad) => a.left < b.right + pad && a.right > b.left - pad && a.top < b.bottom + pad && a.bottom > b.top - pad;
   // Hidden controls count too, so the record keeps its size when they come and go.
   const others = [];
@@ -463,22 +469,23 @@ function rvFreeBox(img, root, host, both) {
   }
   const cx = cover.left + cover.width / 2;
   const cy = cover.top + cover.height / 2;
-  const reach = cover.height * 0.25;
-  for (let k = both ? RV_GROW_BOTH : RV_GROW; k * wide > 1; k -= 0.02) {
+  const drift = cover.height * 0.25;
+  for (let k = both ? RV_GROW_BOTH : RV_GROW; k * wide > 0.6; k -= 0.02) {
     const height = cover.height * k;
-    const width = height * wide;
-    const left = Math.min(Math.max(cx - width / 2, area.left + gap), area.right - gap - width);
-    if (left < area.left + gap - 0.5 || (!both && Math.abs(left + width / 2 - cx) > 1)) continue;
-    for (let move = 0; move <= reach; move += 6) {
+    const width = height * (wide + reach);
+    // The record keeps the cover's middle line, unless the arm needs a little of the room on its left.
+    const left = Math.max(area.left + gap, Math.min(cx - (height * wide) / 2, area.right - gap - width));
+    if (left + width > area.right - gap + 0.5 || Math.abs(left + (height * wide) / 2 - cx) > height * reach + 1) continue;
+    for (let move = 0; move <= drift; move += 6) {
       for (const top of [cy - height / 2 - move, cy - height / 2 + move]) {
         const box = { left, top, right: left + width, bottom: top + height, width, height };
         if (top < area.top + gap || box.bottom > area.bottom - gap) continue;
-        if (!others.some((r) => hits(box, r, gap))) return box;
+        if (!others.some((r) => hits(box, r, Math.min(gap, 8)))) return { ...box, side: Math.min(24, left - area.left, area.right - box.right) };
       }
     }
   }
-  const height = cover.height / wide;
-  return { left: cover.left, top: cy - height / 2, width: cover.width, height };
+  const height = cover.height / (wide + reach);
+  return { left: cover.left, top: cy - height / 2, width: cover.width, height, side: 0 };
 }
 
 /* -------------------------------------------------- finding Spotify's cover
@@ -558,13 +565,13 @@ img[data-rv-cover] { opacity: 0 !important; }
 [data-rv-frame]::before, [data-rv-frame]::after { display: none !important; }
 
 /* --rv-s is the record's width, --rv-x how far it is moved out of the sleeve */
-.rv-overlay { position: absolute; z-index: 1; pointer-events: none; }
+.rv-overlay { position: absolute; z-index: 1; pointer-events: none; overflow-x: clip; overflow-y: visible; }
 .rv-overlay.rv-smooth, .rv-smooth > :is(.rv-record, .rv-tonearm, .rv-sleeve) {
   transition: left .55s cubic-bezier(.3, 0, .1, 1), top .55s cubic-bezier(.3, 0, .1, 1), width .55s cubic-bezier(.3, 0, .1, 1), height .55s cubic-bezier(.3, 0, .1, 1), opacity .4s; }
 .rv-record, .rv-tonearm { position: absolute; top: 0; left: var(--rv-x); width: var(--rv-s); height: var(--rv-s); }
 .rv-record { isolation: isolate; border-radius: 50%; pointer-events: auto; cursor: pointer; }
 .rv-record:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
-.rv-sleeve { position: absolute; left: 0; top: 0; width: var(--rv-s) !important; height: var(--rv-s) !important; max-width: none; margin: 0; object-fit: cover; border-radius: 4px; opacity: 0;
+.rv-sleeve { position: absolute; left: var(--rv-side); top: 0; width: var(--rv-s) !important; height: var(--rv-s) !important; max-width: none; margin: 0; object-fit: cover; border-radius: 4px; opacity: 0;
   box-shadow: calc(var(--rv-s) * .012) calc(var(--rv-s) * .016) calc(var(--rv-s) * .06) rgb(0 0 0 / .55); }
 .rv-both .rv-sleeve { opacity: 1; pointer-events: auto; cursor: pointer; }
 .rv-tonearm[hidden], .rv-empty > :not(.rv-more) { display: none; }
@@ -586,11 +593,11 @@ img[data-rv-cover] { opacity: 0 !important; }
 .rv-time[hidden] { display: none; }
 .rv-tonearm img { max-width: none; user-select: none; will-change: transform; }
 
-.rv-credit { position: absolute; right: 0; bottom: 0; width: min-content; min-width: 70px; text-align: right;
-  font-size: 10px; line-height: 1.25; color: #fff; opacity: .7; pointer-events: auto; text-decoration: none; }
+.rv-credit { position: absolute; right: var(--rv-side); bottom: 0; width: min-content; min-width: 70px; text-align: right;
+  font-size: 9px; line-height: 1.2; color: #fff; opacity: .55; pointer-events: auto; text-decoration: none; }
 .rv-credit:hover, .rv-credit:focus-visible { opacity: 1; text-decoration: underline; }
 
-.rv-more { position: absolute; left: 0; top: 0; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%;
+.rv-more { position: absolute; left: var(--rv-side, 0); top: 0; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%;
   display: grid; place-items: center; background: rgb(0 0 0 / .55); color: #fff; cursor: pointer;
   pointer-events: auto; opacity: 0; transition: opacity .15s; }
 [data-rv-host]:hover .rv-overlay:not(.rv-idle) .rv-more, .rv-more:focus-visible, .rv-more[aria-expanded="true"] { opacity: 1; }
@@ -776,7 +783,8 @@ function createRealVinylUI(engine) {
     const b = host.getBoundingClientRect();
     if (!a.width) return;
     const shown = engine.getState().source !== "none";
-    const box = shown ? rvFreeBox(img, root, host, both) : a;
+    const box = shown ? rvFreeBox(img, root, host, both, armLook !== "off", mounted.surface === "panel") : a;
+    const side = box.side || 0; // room for the shadow; what is past it is cut off, or the panel would scroll sideways
     if (smooth === true) {
       overlay.classList.add("rv-smooth");
       clearTimeout(smoothTimer);
@@ -787,13 +795,15 @@ function createRealVinylUI(engine) {
     const k = img.offsetWidth / a.width;
     overlay.classList.toggle("rv-both", both && shown);
     Object.assign(overlay.style, {
-      left: `${(box.left - b.left) * k + host.scrollLeft}px`,
+      left: `${(box.left - side - b.left) * k + host.scrollLeft}px`,
       top: `${(box.top - b.top) * k + host.scrollTop}px`,
-      width: `${box.width * k}px`,
+      width: `${(box.width + 2 * side) * k}px`,
       height: `${box.height * k}px`,
     });
     overlay.style.setProperty("--rv-s", `${box.height * k}px`);
-    overlay.style.setProperty("--rv-x", `${both && shown ? box.height * k * RV_BOTH_SHIFT : 0}px`);
+    overlay.style.setProperty("--rv-side", `${side * k}px`);
+    overlay.style.setProperty("--rv-x", `${(side + (both && shown ? box.height * RV_BOTH_SHIFT : 0)) * k}px`);
+    if (shown) engine.fit(box.height * k);
     const art = img.currentSrc || img.src;
     if (sleeve.src !== art) sleeve.src = art;
     record.setAttribute("aria-label", both ? "Show only the record" : "Show the record with its album cover");
@@ -1024,6 +1034,7 @@ function createRealVinylUI(engine) {
       armLook = ARM_LOOKS[(ARM_LOOKS.indexOf(armLook) + 1) % ARM_LOOKS.length];
       store.set("arm", armLook);
       tonearm.setFinish(armLook);
+      place(true);
     }, { value: () => armLook[0].toUpperCase() + armLook.slice(1) });
     item("Album color background", (on) => {
       tintOn = on;

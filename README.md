@@ -15,7 +15,7 @@ spicetify apply
 
 - Drag the tonearm across the record to move through the song. Lift it off to pause, and put it back to play.
 - Click the record to see it with its album cover, and click again to go back.
-- A graphite pressing is shown when Discogs has a photo of one. Next come marbled pressings, then other colors, then the one most people own.
+- It shows the most owned colored pressing that has a good photo on Discogs. Black records are for when there is no such photo.
 
 Hover over the record and open the "…" menu to add a Discogs token. Alt+V opens the same options anywhere in Spotify.
 
