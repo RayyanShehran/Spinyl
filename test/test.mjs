@@ -6,13 +6,13 @@ if(!part){const codes=await Promise.all(['1','2'].map(n=>new Promise(r=>spawn(pr
 process.chdir(new URL('.',import.meta.url).pathname.replace(/^\/([A-Z]:)/i,'$1'));fs.mkdirSync('screenshots',{recursive:true});
 
 const b=await chromium.launch({executablePath:process.env.CHROME||undefined,channel:process.env.CHROME?undefined:'chrome'});const p=await b.newPage({viewport:{width:1280,height:760}});
-const errs=[],api=[];let graphite=true;p.on('pageerror',e=>errs.push(e.message));p.on('console',m=>m.type()=='error'&&!/401/.test(m.text())&&errs.push(m.text()));
+const errs=[],api=[];let graphite=true,colored=true;p.on('pageerror',e=>errs.push(e.message));p.on('console',m=>m.type()=='error'&&!/401/.test(m.text())&&errs.push(m.text()));
 await p.route('**/*',r=>{const u=new URL(r.request().url());
  if(u.host=='i.scdn.co')return r.fulfill({body:fs.readFileSync(`fixtures/cover-${u.pathname.at(-1)}.jpg`),headers:{'content-type':'image/jpeg','access-control-allow-origin':'*'}});
  if(u.pathname=='/real-vinyl.js')return r.fulfill({body:fs.readFileSync('../real-vinyl.js'),contentType:'text/javascript; charset=utf-8'});
  const J=o=>r.fulfill({body:JSON.stringify(o),headers:{'content-type':'application/json','access-control-allow-origin':'*'}});
  if(u.host=='api.discogs.com'){api.push(u.pathname);if(u.searchParams.get('token')=='bad')return r.fulfill({status:401,headers:{'access-control-allow-origin':'*'}});
-  if(u.pathname=='/database/search')return J({results:u.searchParams.get('artist')=='The Strokes'?[{id:8,title:'The Strokes - Reality Awaits',community:{have:900},formats:[{name:'Vinyl',text:'Black'}]},{id:9,title:'The Strokes - Reality Awaits',community:{have:40},formats:[{name:'Vinyl'}]},...(graphite?[{id:7,title:'The Strokes - Reality Awaits',community:{have:9},formats:[{name:'Vinyl',text:'Graphite Marbled'}]}]:[])]:[]});
+  if(u.pathname=='/database/search')return J({results:u.searchParams.get('artist')=='The Strokes'?[{id:8,title:'The Strokes - Reality Awaits',community:{have:900},formats:[{name:'Vinyl',text:'Black'}]},{id:9,title:'The Strokes - Reality Awaits',community:{have:40},formats:[{name:'Vinyl',text:colored?'Blue Marbled':'180g, red labels'}]},...(graphite?[{id:7,title:'The Strokes - Reality Awaits',community:{have:9},formats:[{name:'Vinyl',text:'Graphite Marbled'}]}]:[])]:[]});
   const rid=u.pathname.split('/').pop();return J({uri:'https://www.discogs.com/release/'+rid,formats:rid==7?[{name:'Vinyl',text:'Graphite Marbled'}]:[],images:[{uri:'https://i.discogs.com/cover.jpg'},{uri:'https://i.discogs.com/disc.png'},{uri:'https://i.discogs.com/disc.png'}]})}
  if(u.host=='i.discogs.com')return r.fulfill({body:fs.readFileSync(u.pathname=='/disc.png'?'fixtures/record.jpg':'fixtures/cover-1.jpg'),headers:{'content-type':'image/png','access-control-allow-origin':'*'}});
  if(u.pathname=='/')return r.fulfill({body:fs.readFileSync('mock-spotify.html'),contentType:'text/html'});return r.fulfill({status:204})});
@@ -84,6 +84,7 @@ await p.setViewportSize({width:1280,height:760});await S(()=>full2(false));await
 await S(()=>document.querySelector('aside').innerHTML='');await wait(200);ok('panel closed: nothing left behind',await S(()=>!document.querySelector('.rv-overlay,[data-rv-cover],[data-rv-tint],[data-rv-frame],[data-rv-clear],.rv-bg')));
 await S(()=>profileItem());await wait(100);ok('options reachable without a cover',await p.locator('.rv-menu').count()==1);
 await S(()=>{const m=document.getElementById('main-view');m.innerHTML=`<img src="${U(1)}" style="width:400px;height:400px">`});await wait(300);ok('album page cover is left alone',!(await p.locator('.rv-overlay').count()));
-graphite=false;await S(()=>indexedDB.databases&&new Promise(r=>{const q=indexedDB.open('real-vinyl',1);q.onsuccess=()=>{const t=q.result.transaction('discs','readwrite');t.objectStore('discs').clear();t.oncomplete=r}}));await p.reload();await p.waitForFunction(()=>document.querySelector('.rv-credit')?.href.includes('/release/'),null,{timeout:15000});ok('no graphite pressing: the most popular one',await S(()=>document.querySelector('.rv-credit').href)=='https://www.discogs.com/release/8');
+const fresh=async()=>{await S(()=>new Promise(r=>{const q=indexedDB.open('real-vinyl',1);q.onsuccess=()=>{const t=q.result.transaction('discs','readwrite');t.objectStore('discs').clear();t.oncomplete=r}}));await p.reload();await p.waitForFunction(()=>document.querySelector('.rv-credit')?.href.includes('/release/'),null,{timeout:15000});return S(()=>document.querySelector('.rv-credit').href.split('/').pop())};
+graphite=false;ok('no graphite pressing: the colored one',await fresh()=='9');colored=false;ok('nor a colored one: the most popular',await fresh()=='8');
 }
 ok('no page errors '+errs.join('|'),!errs.length);await b.close();

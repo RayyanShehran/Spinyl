@@ -149,15 +149,20 @@
   const clean = s => s.replace(/\s*[([][^)\]]*(deluxe|remaster|edition|version|expanded|anniversary|bonus|explicit|mono|stereo)[^)\]]*[)\]]/gi, "")
     .replace(/\s+-\s+(single|ep|.*remaster.*|.*edition.*)$/i, "").trim();
   const plain = s => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s\(\d+\)/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-  // The graphite pressing comes first. Otherwise the pressing most people own, which is usually the normal one.
+  // The graphite pressing comes first, then colored and marbled ones, then the pressing most people own.
   const isGraphite = r => (r.formats || []).some(f => /graphite/i.test([f.text, ...(f.descriptions || [])].join(" ")));
+  const COLORS = /\b(red|blue|green|yellow|orange|purple|violet|pink|white|cream|ivory|bone|gold|golden|silver|bronze|copper|gr[ae]y|smoke|clear|transparent|translucent|turquoise|teal|aqua|cyan|mint|olive|lime|amber|brown|tan|beige|magenta|lavender|lilac|maroon|burgundy|crimson|coral|peach|colou?red|multi-?colou?r(ed)?|marbled?|splatter|swirl|galaxy|tie-dye|glitter|glow|smoky|opaque)\b/i;
+  const isColored = r => (r.formats || []).some(f => COLORS.test((f.text || "").replace(/\b(clear|opaque|white|gold|silver|red|blue|green|yellow|orange) (labels?|sleeves?|vinyl labels?|stamps?|stickers?|print|text|letters)\b/gi, "").replace(/\b(opaque|solid) black\b|\bblack opaque\b/gi, "")));
+  const tier = r => isGraphite(r) ? 0 : isColored(r) ? 1 : 2;
   const order = (a, b) => a.rank - b.rank || b.score - a.score;
   async function searchDiscogs(song, alive, onFirst) {
     const album = clean(song.album);
     const found = await discogs("/database/search", { type: "release", format: "Vinyl", artist: song.artist, release_title: album, per_page: 100 });
     const want = plain(album), who = plain(song.artist);
-    const hits = (found.results || []).filter(r => { const t = plain(r.title || ""); return t.includes(want) && t.includes(who); })
-      .sort((a, b) => isGraphite(b) - isGraphite(a) || (b.community?.have || 0) - (a.community?.have || 0)).slice(0, 8);
+    const all = (found.results || []).filter(r => { const t = plain(r.title || ""); return t.includes(want) && t.includes(who); })
+      .sort((a, b) => tier(a) - tier(b) || (b.community?.have || 0) - (a.community?.have || 0));
+    // Leave room for the popular ones, in case no colored pressing has a usable photo
+    const special = all.filter(r => tier(r) < 2).slice(0, 6), hits = [...special, ...all.filter(r => tier(r) === 2).slice(0, 8 - special.length)];
     const out = [];
     for (const [rank, h] of hits.entries()) {
       if (!alive()) return null;
