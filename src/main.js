@@ -252,6 +252,7 @@
 /*@@ui.js@@*/
 
   const discogsLink = c => c?.link && /^https:\/\/www\.discogs\.com\//.test(c.link) ? c.link : "https://www.discogs.com";
+  try {
   ui = createRealVinylUI({
     element: disc,
     settings: ls,
@@ -265,6 +266,7 @@
     setCrackle: on => { crackOn = on; ls.set("crackle", on ? "1" : "0"); if (on) startCrackle(); },
     setToken: t => { ls.set("token", t); update(true); },
   });
+  } catch (e) { tell("Real Vinyl couldn't start: " + e.message, true); throw e; }
   if (crackOn) startCrackle();
   // Browsers keep sound suspended until the first click
   document.addEventListener("pointerdown", () => { if (ac?.state === "suspended") ac.resume(); }, true);

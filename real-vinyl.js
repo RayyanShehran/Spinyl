@@ -753,7 +753,8 @@ function rvCurrentTrack() {
 }
 
 function rvIsCover(img, track, min) {
-  if (img.closest('.rv-overlay, [inert], [hidden], [aria-hidden="true"]')) return false;
+  // Not aria-hidden: Spotify may hide the cover from screen readers only, as it is decoration.
+  if (img.closest(".rv-overlay") || !img.checkVisibility({ visibilityProperty: true })) return false;
   const id = rvArtId(img.currentSrc || img.src);
   if (!(id ? track.artIds.has(id) : track.urls.includes(img.src) || img.closest(RV_COVER_MARKERS))) return false;
   const { width: w, height: h } = img.getBoundingClientRect();
@@ -763,7 +764,9 @@ function rvIsCover(img, track, min) {
 function rvFindCover(track) {
   const [fullscreen, panel] = RV_SURFACES.map((s) => s.find());
   const inside = (root, surface) => {
-    const img = root && [...root.querySelectorAll("img")].find((i) => rvIsCover(i, track, RV_MIN_COVER));
+    const covers = root ? [...root.querySelectorAll("img")].filter((i) => rvIsCover(i, track, RV_MIN_COVER)) : [];
+    // More than one while Spotify slides between songs: the one in use comes first.
+    const img = covers.find((i) => !i.closest('[inert], [aria-hidden="true"]')) || covers[0];
     return img ? { surface, root, img } : null;
   };
   return inside(fullscreen, "fullscreen") || rvFindBigCover(track, panel) || inside(panel, "panel");
@@ -1094,13 +1097,19 @@ function createRealVinylUI(engine) {
     applyTint();
   }
 
+  const problems = [];
   let queued = false;
   const queueSync = () => {
     if (queued) return;
     queued = true;
     requestAnimationFrame(() => {
       queued = false;
-      sync();
+      try {
+        sync();
+      } catch (e) {
+        if (!problems.length) Spicetify.showNotification?.(`Real Vinyl problem: ${e.message}`, true);
+        if (problems.length < 5) problems.push(`cover: ${e.stack?.split("\n").slice(0, 3).join(" ") || e}`);
+      }
     });
   };
   const watcher = new MutationObserver((list) => {
@@ -1345,6 +1354,7 @@ function createRealVinylUI(engine) {
       `Real Vinyl report, window ${innerWidth}x${innerHeight}`,
       navigator.userAgent,
       `mounted: ${mounted ? mounted.surface : "no"}, record: ${engine.getState().source}, token saved: ${engine.getState().hasToken}, background: ${tintOn}/${!!undoTint}`,
+      `problems: ${problems.join("; ") || "none"}`,
       `note: ${engine.getState().note}`,
       `track: ${track ? [...track.artIds].join(", ") || "no artwork ids" : "none"}`,
       `surfaces: ${RV_SURFACES.map((s) => `${s.name}=${!!s.find()}`).join(", ")}`,
@@ -1388,9 +1398,16 @@ function createRealVinylUI(engine) {
   Spicetify.Player.addEventListener("onprogress", tick);
   watcher.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["src", "aria-hidden", "inert"] });
   // Reaches the options (the token above all) when no cover is on screen.
-  try {
-    new Spicetify.Menu.Item("Real Vinyl options", false, () => setTimeout(() => openMenu(null))).register();
-  } catch {}
+  let tries = 0;
+  (function addToProfileMenu() {
+    try {
+      new Spicetify.Menu.Item("Real Vinyl options", false, () => setTimeout(() => openMenu(null))).register();
+    } catch (e) {
+      // Spicetify may still be starting
+      if (++tries < 30) setTimeout(addToProfileMenu, 1000);
+      else problems.push(`profile menu: ${e.message}`);
+    }
+  })();
   refresh();
   tick();
   queueSync();
@@ -1399,6 +1416,7 @@ function createRealVinylUI(engine) {
 
 
   const discogsLink = c => c?.link && /^https:\/\/www\.discogs\.com\//.test(c.link) ? c.link : "https://www.discogs.com";
+  try {
   ui = createRealVinylUI({
     element: disc,
     settings: ls,
@@ -1412,6 +1430,7 @@ function createRealVinylUI(engine) {
     setCrackle: on => { crackOn = on; ls.set("crackle", on ? "1" : "0"); if (on) startCrackle(); },
     setToken: t => { ls.set("token", t); update(true); },
   });
+  } catch (e) { tell("Real Vinyl couldn't start: " + e.message, true); throw e; }
   if (crackOn) startCrackle();
   // Browsers keep sound suspended until the first click
   document.addEventListener("pointerdown", () => { if (ac?.state === "suspended") ac.resume(); }, true);
