@@ -16,7 +16,7 @@
  */
 const RV_SPRITES = {
   silver: { arm: "@@arm-silver.webp@@", base: "@@base-silver.webp@@" },
-  black: { arm: "@@arm-black.webp@@", base: "@@base-black.webp@@" },
+  graphite: { arm: "@@arm-graphite.webp@@", base: "@@base-graphite.webp@@" },
   armShadow: "@@arm-shadow.webp@@",
   baseShadow: "@@base-shadow.webp@@",
 };
@@ -71,9 +71,9 @@ function rvCreateTonearm() {
   const baseShadow = layer(RV_SPRITES.baseShadow, base, pad);
   baseShadow.style.transform = "translate(3%, 3.6%)";
   baseShadow.style.opacity = 0.5;
-  const foot = layer(RV_SPRITES.silver.base, base);
+  const foot = layer(RV_SPRITES.graphite.base, base);
   const shadow = layer(RV_SPRITES.armShadow, arm, pad);
-  const metal = layer(RV_SPRITES.silver.arm, arm);
+  const metal = layer(RV_SPRITES.graphite.arm, arm);
 
   // Heights above the record, in % of the square; the light comes from the upper left.
   const PIVOT_HEIGHT = 2.6;
@@ -127,7 +127,7 @@ function rvCreateTonearm() {
   draw();
   return {
     element: root,
-    /* "silver", "black" or "off" */
+    /* "graphite", "silver" or "off" */
     setFinish(finish) {
       root.hidden = finish === "off";
       if (root.hidden) return;
@@ -165,8 +165,8 @@ function rvToOklch(r, g, b) {
   ];
 }
 
-/* Two colors from RGBA pixels, kept dark enough for Spotify's white text. */
-function rvPalette(data) {
+/* The hues in RGBA pixels, strongest first, and how light the picture is. */
+function rvHues(data) {
   const bins = Array.from({ length: 24 }, () => ({ w: 0, l: 0, c: 0, x: 0, y: 0 }));
   let grayL = 0;
   let count = 0;
@@ -183,13 +183,19 @@ function rvPalette(data) {
     bin.x += Math.cos((h * Math.PI) / 180) * w;
     bin.y += Math.sin((h * Math.PI) / 180) * w;
   }
-  const css = (l, c, h) => `oklch(${l.toFixed(3)} ${c.toFixed(3)} ${h.toFixed(1)})`;
-  const found = bins
+  const hues = bins
     .filter((b) => b.w > count * 0.002)
     .sort((a, b) => b.w - a.w)
     .map((b) => ({ w: b.w, l: b.l / b.w, c: b.c / b.w, h: ((Math.atan2(b.y, b.x) * 180) / Math.PI + 360) % 360 }));
+  return { hues, light: grayL / Math.max(1, count) };
+}
+
+/* Two colors from RGBA pixels, kept dark enough for Spotify's white text. */
+function rvPalette(data) {
+  const { hues: found, light } = rvHues(data);
+  const css = (l, c, h) => `oklch(${l.toFixed(3)} ${c.toFixed(3)} ${h.toFixed(1)})`;
   if (!found.length) {
-    const l = 0.2 + (grayL / Math.max(1, count)) * 0.16;
+    const l = 0.2 + light * 0.16;
     return [css(l, 0, 0), css(l * 0.6, 0, 0)];
   }
   const first = found[0];
@@ -363,8 +369,8 @@ function createRealVinylUI(engine) {
   const TINT_KEY = "tint";
   const store = engine.settings;
   let tintOn = store.get(TINT_KEY) === "on";
-  const ARM_LOOKS = ["silver", "black", "off"];
-  let armLook = ARM_LOOKS.includes(store.get("arm")) ? store.get("arm") : "silver";
+  const ARM_LOOKS = ["graphite", "silver", "off"];
+  let armLook = ARM_LOOKS.includes(store.get("arm")) ? store.get("arm") : "graphite";
   let mounted = null; // { surface, root, img, host, frames }
   let colorsFor = null;
   let menu = null;

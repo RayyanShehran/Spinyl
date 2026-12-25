@@ -45,7 +45,8 @@ brushed= mat('brushed', (.62,.63,.65), rough=.25, bump=('line', 190, .10))
 plate  = mat('plate', (.17,.172,.18), rough=.30, bump=('line', 150, .12))
 black  = mat('black', (.022,.022,.025), metal=.6, rough=.32)
 blackt = mat('blackturned', (.03,.03,.034), metal=.8, rough=.3, bump=('ring', 40, .3))
-blacks = mat('blacksatin', (.035,.035,.038), metal=.7, rough=.24)
+graphite  = mat('graphite', (.150,.156,.168), rough=.25)
+graphitet = mat('graphiteturned', (.125,.130,.140), rough=.25, bump=('ring', 60, .22))
 plastic= mat('plastic', (.018,.018,.02), metal=0, rough=.28, coat=.4)
 red    = mat('red', (.45,.012,.012), metal=0, rough=.25, coat=.6)
 white  = mat('white', (.85,.85,.85), metal=0, rough=.5)
@@ -112,7 +113,7 @@ def screw(x, y, z, r, coll, M=Matrix(), rot=.5, m=None):
 
 # ---------------- finish ----------------
 if FINISH == 'silver': body, tubem, ring, weight, accent = turned, satin, chrome, turned, black
-else:                  body, tubem, ring, weight, accent = blackt, blacks, chrome, blackt, satin
+else:                  body, tubem, ring, weight, accent = graphitet, graphite, satin, graphitet, black
 
 # ---------------- base (does not move) ----------------
 cyl(.62, .12, (0,0,.06), body, base, bevel=.045)
@@ -159,7 +160,7 @@ def area(loc, size, power, col=(1,1,1), target=(0,-2,0)):
     o.rotation_euler = (Vector(target)-Vector(loc)).to_track_quat('-Z','Y').to_euler()
 area((-9,5,9), (4,14), 1500, (1,.975,.94))
 area((8,-3,7), (1.6,14), 330, (.86,.92,1))
-area((-1.5,-3,14), (1.1,16), 260 if FINISH == 'silver' else 700)
+area((-1.5,-3,14), (1.1,16), 260 if FINISH == 'silver' else 420)
 w_ = bpy.data.worlds.new('w'); sc.world = w_; w_.use_nodes = True; nt = w_.node_tree
 bg = nt.nodes['Background']; tc = nt.nodes.new('ShaderNodeTexCoord'); sep = nt.nodes.new('ShaderNodeSeparateXYZ')
 r = nt.nodes.new('ShaderNodeValToRGB'); e = r.color_ramp.elements
