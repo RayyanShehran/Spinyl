@@ -564,6 +564,9 @@ function rvFindBigCover(track, panel) {
     // The pane that fills the window, not a scrolled list or a row inside it
     const small = (el) => el.offsetWidth < innerWidth * 0.8 || el.offsetHeight < innerHeight * 0.8 || el.offsetHeight > innerHeight + 4;
     while (root.parentElement !== document.body && small(root)) root = root.parentElement;
+    // Spotify's own color lies behind the cover's part of the view, so the surface has to hold both
+    const painted = img.closest('[style*="--cinema-mode-bg-color"]');
+    if (painted?.contains(root)) root = painted;
     return { surface: "fullscreen", root, img };
   }
   return null;
@@ -592,9 +595,9 @@ img[data-rv-cover] { opacity: 0 !important; }
 .rv-record::before { content: ""; position: absolute; inset: 0; border-radius: 50%;
   z-index: 1; pointer-events: none; box-shadow: calc(var(--rv-s) * .012) calc(var(--rv-s) * .016) calc(var(--rv-s) * .04) rgb(0 0 0 / .5), inset 0 0 0 1px rgb(255 255 255 / .14); }
 .rv-disc { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50%; will-change: transform; }
-/* Light from the upper left, as on the tonearm. It stays still while the record turns. */
+/* A trace of light from the upper left, as on the tonearm. More of it washes the photo out. It stays still while the record turns. */
 .rv-record::after { content: ""; position: absolute; inset: 0; border-radius: 50%; mix-blend-mode: screen;
-  background: conic-gradient(from -45deg, rgb(255 250 242 / .20), transparent 9%, transparent 41%, rgb(235 242 255 / .11) 50%, transparent 59%, transparent 91%, rgb(255 250 242 / .20));
+  background: conic-gradient(from -45deg, rgb(255 250 242 / .05), transparent 9%, transparent 41%, rgb(235 242 255 / .03) 50%, transparent 59%, transparent 91%, rgb(255 250 242 / .05));
   mask: radial-gradient(closest-side, transparent 35%, #000 38%); }
 .rv-tonearm + .rv-credit { text-shadow: 0 0 4px rgb(0 0 0 / .8); }
 .rv-host-drop .rv-record { outline: 2px dashed #fff; outline-offset: 2px; border-radius: 50%; }
@@ -647,6 +650,9 @@ img[data-rv-cover] { opacity: 0 !important; }
 /* Album colors behind Spotify's own full screen and panel */
 [data-rv-tint] { isolation: isolate; }
 [data-rv-clear] { background: none !important; }
+/* Full screen has an empty layer of its own for Spotify's color. */
+[data-rv-tint="fullscreen"] [style*="--cinema-mode-bg-color"], [data-rv-tint="fullscreen"][style*="--cinema-mode-bg-color"],
+[data-rv-tint="fullscreen"] [style*="--cinema-mode-bg-color"] > div:empty, [data-rv-tint="fullscreen"][style*="--cinema-mode-bg-color"] > div:empty:not(.rv-bg) { background: none !important; }
 [data-rv-clear-before]::before, [data-rv-clear-after]::after { background: none !important; }
 .rv-bg { position: absolute; inset: 0; z-index: -1; overflow: hidden; border-radius: inherit; pointer-events: none; container-type: size; background: #0c0c0c; }
 [data-rv-tint="panel"] > .rv-bg { filter: brightness(.68); } /* small grey text here */
@@ -1122,6 +1128,7 @@ function createRealVinylUI(engine) {
   backdrop.className = "rv-bg";
   let undoTint = null;
   let needsRecord = false;
+  let artRead = null;
 
   const paints = (style) => style.backgroundImage !== "none" || !/^(transparent|rgba\(.*, 0\))$/.test(style.backgroundColor);
   /* Everything about as large as the surface that Spotify paints a color or gradient on. */
@@ -1133,7 +1140,7 @@ function createRealVinylUI(engine) {
       if (el.closest(".rv-bg, .rv-overlay") || el.matches("img, video, canvas, svg *, button")) continue;
       const r = el.getBoundingClientRect();
       // Around the cover, or a layer of its own as large as the surface. Cards beside the cover keep their color.
-      const share = el.contains(mounted.host) ? 0.5 : 0.9;
+      const share = el.contains(mounted.host) ? 0.5 : el.childElementCount ? 0.9 : 0.6;
       if (r.width < area.width * Math.max(0.7, share) || r.height < area.height * share) continue;
       for (const [part, name] of [["", "data-rv-clear"], ["::before", "data-rv-clear-before"], ["::after", "data-rv-clear-after"]]) {
         const style = getComputedStyle(el, part || null);
@@ -1185,6 +1192,7 @@ function createRealVinylUI(engine) {
     if (colorsFor !== key) {
       colorsFor = key;
       const cover = await rvLoadArtwork(url);
+      artRead = !!cover;
       if (colorsFor !== key) return; // the song changed meanwhile
       if (!cover) setTimeout(() => colorsFor === key && ((colorsFor = ""), queueSync()), 4000); // try again
       const made = cover && rvPaintBackground(cover, source === "none" ? null : engine.element);
@@ -1388,7 +1396,7 @@ function createRealVinylUI(engine) {
     return [
       `Real Vinyl report, window ${innerWidth}x${innerHeight}`,
       navigator.userAgent,
-      `mounted: ${mounted ? mounted.surface : "no"}, record: ${engine.getState().source}, token saved: ${engine.getState().hasToken}, background: ${tintOn}/${!!undoTint}`,
+      `mounted: ${mounted ? mounted.surface : "no"}, record: ${engine.getState().source}, token saved: ${engine.getState().hasToken}, background: ${tintOn}/${!!undoTint}, cover colors read: ${artRead}`,
       `problems: ${problems.join("; ") || "none"}`,
       `note: ${engine.getState().note}`,
       `track: ${track ? [...track.artIds].join(", ") || "no artwork ids" : "none"}`,
