@@ -11,7 +11,7 @@
  *   push(degrees)     turns the record smoothly while the arm is moved
  *   fit(width)        the record is now this wide on the page
  *   settings          { get(key), set(key, text) }
- *   getState() -> { source: "discogs" | "own" | "none", discogsUrl, note,
+ *   getState() -> { source: "discogs" | "archive" | "own" | "none", discogsUrl, note,
  *                   canTryAnother, crackle, hasToken }
  *   onShown()         the record came on screen
  *   useOwnPhoto(file), removeOwnPhoto(), tryAnotherPhoto(), setCrackle(on), setToken(text)
