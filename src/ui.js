@@ -671,6 +671,7 @@ function createRealVinylUI(engine) {
   let tintOn = store.get(TINT_KEY) !== "off";
   const ARM_LOOKS = ["silver", "graphite", "off"];
   let armLook = ARM_LOOKS.includes(store.get("arm")) ? store.get("arm") : "silver";
+  let vinylOn = store.get("vinyl") !== "off";
   let mounted = null; // { surface, root, img, host, frames }
   let both = store.get("view") === "both"; // the record together with its cover
   let held = null; // where the arm was dropped, until Spotify catches up
@@ -1053,7 +1054,7 @@ function createRealVinylUI(engine) {
   }
 
   function sync() {
-    if (holding) return;
+    if (!vinylOn || holding) return;
     const track = rvCurrentTrack();
     const found = track && rvFindCover(track);
     const same = found && mounted && found.img === mounted.img && overlay.parentElement === mounted.host && mounted.img.parentElement === mounted.host;
@@ -1086,8 +1087,29 @@ function createRealVinylUI(engine) {
       guarded(sync);
     });
   };
+  // The library, the page and the player bar change all the time and never hold the big cover.
+  const ELSEWHERE = '#Desktop_LeftSidebar_Id, .Root__nav-bar, #main-view, .Root__main-view, [data-testid="now-playing-bar"], .Root__now-playing-bar';
+  let lastElsewhere = 0;
+  let elsewhereTimer = 0;
+  const concerns = (list) => {
+    let other = false;
+    for (const { target } of list) {
+      if (mounted?.root.contains(target)) return true;
+      other ||= !target.closest?.(ELSEWHERE);
+    }
+    if (!other) return false;
+    // Somewhere else: worth a look, but not on every frame
+    const wait = lastElsewhere + 250 - performance.now();
+    if (wait <= 0) return (lastElsewhere = performance.now()), true;
+    elsewhereTimer ||= setTimeout(() => {
+      elsewhereTimer = 0;
+      lastElsewhere = performance.now();
+      queueSync();
+    }, wait);
+    return false;
+  };
   const watcher = new MutationObserver((list) => {
-    if (list.some((m) => !overlay.contains(m.target) && !menu?.contains(m.target) && !backdrop.contains(m.target) && !setup?.contains(m.target))) {
+    if (list.some((m) => !overlay.contains(m.target) && !menu?.contains(m.target) && !backdrop.contains(m.target) && !setup?.contains(m.target)) && (holding || concerns(list))) {
       const track = holding && rvCurrentTrack();
       const found = track && rvFindCover(track);
       if (found && engine.getState().source !== "none") veil(found.img); // at once, so the cover never shows
@@ -1104,7 +1126,8 @@ function createRealVinylUI(engine) {
   const paints = (style) => style.backgroundImage !== "none" || !/^(transparent|rgba\(.*, 0\))$/.test(style.backgroundColor);
   /* Everything about as large as the surface that Spotify paints a color or gradient on. */
   function washes(root) {
-    const area = root.getBoundingClientRect();
+    // What is in view: a long page has its color only behind that
+    const area = { width: root.getBoundingClientRect().width, height: Math.min(root.getBoundingClientRect().height, innerHeight) };
     const found = [];
     for (const el of [root, ...root.querySelectorAll("*")]) {
       if (el.closest(".rv-bg, .rv-overlay") || el.matches("img, video, canvas, svg *, button")) continue;
@@ -1124,6 +1147,10 @@ function createRealVinylUI(engine) {
   function clearWashes() {
     for (const [el, name] of washes(mounted.root)) if (!el.hasAttribute(name)) el.setAttribute(name, ""), undoTint.marks.push([el, name]);
   }
+  // Spotify may paint its color after the song changed, without anything a watcher sees
+  setInterval(() => {
+    if (undoTint && mounted && !holding && !document.hidden) clearWashes();
+  }, 1500);
   function showTint(on) {
     if (!on) {
       undoTint?.();
@@ -1159,6 +1186,7 @@ function createRealVinylUI(engine) {
       colorsFor = key;
       const cover = await rvLoadArtwork(url);
       if (colorsFor !== key) return; // the song changed meanwhile
+      if (!cover) setTimeout(() => colorsFor === key && ((colorsFor = ""), queueSync()), 4000); // try again
       const made = cover && rvPaintBackground(cover, source === "none" ? null : engine.element);
       // Only a cover with too little color has to be painted again when the record changes.
       if (needsRecord !== !!made?.usesRecord) {
@@ -1226,7 +1254,12 @@ function createRealVinylUI(engine) {
       menu.append(b);
     };
     const line = () => menu.append(document.createElement("hr"));
-    const hint = !mounted ? "Open the Now Playing panel or full screen to see the record." : state.note;
+    item("Show the vinyl", (on) => {
+      switchVinyl(on);
+      openMenu(null, false);
+    }, { checked: vinylOn });
+    line();
+    const hint = !vinylOn ? "" : !mounted ? "Open the Now Playing panel or full screen to see the record." : state.note;
     if (hint) {
       const p = document.createElement("p");
       p.textContent = hint;
@@ -1234,6 +1267,7 @@ function createRealVinylUI(engine) {
       line();
     }
 
+    if (vinylOn) {
     item("Use my own photo", () => filePicker.click());
     if (state.source === "own") item("Remove my photo", () => engine.removeOwnPhoto());
     item("Try another photo", () => engine.tryAnotherPhoto(), { disabled: !state.canTryAnother });
@@ -1251,6 +1285,7 @@ function createRealVinylUI(engine) {
       sync();
     }, { checked: tintOn });
     line();
+    }
     item("Discogs token", showToken, { keepOpen: true });
     item("Copy problem report", () => {
       navigator.clipboard.writeText(report()).then(
@@ -1315,7 +1350,7 @@ function createRealVinylUI(engine) {
 
   let setup = null;
   function showSetup() {
-    const wanted = !engine.getState().hasToken && store.get("setup") !== "later";
+    const wanted = vinylOn && !engine.getState().hasToken && store.get("setup") !== "later";
     if (!wanted || setup) {
       if (!wanted) setup?.remove(), (setup = null);
       return;
@@ -1358,6 +1393,7 @@ function createRealVinylUI(engine) {
       `note: ${engine.getState().note}`,
       `track: ${track ? [...track.artIds].join(", ") || "no artwork ids" : "none"}`,
       `surfaces: ${RV_SURFACES.map((s) => `${s.name}=${!!s.find()}`).join(", ")}`,
+      `last search, seconds: ${engine.getTimes()}`,
       `background: ${backdrop.isConnected ? `on, ${backdrop.children.length} layer(s)` : "off"}; still painted: ${mounted ? washes(mounted.root).map(([el, n]) => `${path(el).split(" < ")[0]} ${n}`).join(", ") || "nothing" : "-"}`,
       ...big.slice(0, 12).map((el) => {
         const r = el.getBoundingClientRect();
@@ -1368,6 +1404,7 @@ function createRealVinylUI(engine) {
 
   /* ---- playback ---- */
   function tick() {
+    if (!vinylOn) return;
     noteBox();
     const player = Spicetify.Player;
     const duration = player.getDuration();
@@ -1399,7 +1436,25 @@ function createRealVinylUI(engine) {
   Spicetify.Player.addEventListener("songchange", () => { if (scrub?.on) endScrub(false); held = null; tick(); holdStill(1500, 300); queueSync(); });
   Spicetify.Player.addEventListener("onplaypause", tick);
   Spicetify.Player.addEventListener("onprogress", tick);
-  watcher.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["src", "aria-hidden", "inert"] });
+  const watch = () => watcher.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["src", "aria-hidden", "inert"] });
+  if (vinylOn) watch();
+  /* Off: Spotify exactly as it is without the add-on. Only Alt+V and the menu are left. */
+  function switchVinyl(on) {
+    vinylOn = on;
+    store.set("vinyl", on ? "on" : "off");
+    if (on) watch();
+    else {
+      watcher.disconnect();
+      if (scrub) endScrub(false);
+      held = null;
+      unmount();
+      backdrop.replaceChildren();
+      colorsFor = "";
+    }
+    engine.onSwitch(on);
+    refresh();
+    queueSync();
+  }
   // Reaches the options (the token above all) when no cover is on screen.
   let tries = 0;
   (function addToProfileMenu() {
@@ -1414,5 +1469,5 @@ function createRealVinylUI(engine) {
   refresh();
   tick();
   queueSync();
-  return { refresh, tonearm, report, isShown: () => !!mounted };
+  return { refresh, tonearm, report, isShown: () => !!mounted, isOn: () => vinylOn };
 }
