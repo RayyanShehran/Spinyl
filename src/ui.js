@@ -63,8 +63,8 @@ function rvArmProgress(angle) {
 }
 
 /* ----------------------------------------------------------------- tonearm
- * onDrag(degrees) runs while the arm is moved by hand.
- * onDrop(progress) runs when the arm is let go: 0..1 on the record, null beside it.
+ * onDrag(degrees, progress) runs while the arm is moved by hand.
+ * onDrop(progress, cancelled) runs when the arm is let go: 0..1 on the record, null beside it.
  * getLabel(progress) is the text shown next to the needle meanwhile.
  */
 /* The end of a drag also counts as a click on whatever is under the mouse. */
@@ -189,7 +189,7 @@ function rvCreateTonearm({ onDrop, onDrag, getLabel }) {
       target = playing ? rvArmAngle(progress) : RV_GEO.restAngle;
     } else target = back;
     wake();
-    if (dropped && moved) onDrop(progress);
+    if (moved) onDrop(progress, !dropped);
   };
   grip.addEventListener("pointerdown", (e) => {
     if (e.button) return;
@@ -206,7 +206,7 @@ function rvCreateTonearm({ onDrop, onDrag, getLabel }) {
     if (!drag.moved) return;
     const before = target;
     target = Math.min(rvArmAngle(1), Math.max(RV_GEO.restAngle, drag.from + pointerAngle(e)));
-    onDrag(target - before);
+    onDrag(target - before, onRecord(target));
     const a = (target * Math.PI) / 180;
     label.hidden = false;
     label.textContent = getLabel(onRecord(target));
@@ -694,16 +694,56 @@ function createRealVinylUI(engine) {
   sleeve.alt = "";
   sleeve.draggable = false;
   const clock = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
+  /* Spotify's own progress bar follows the hand. It only moves when the song jumps, so the song,
+   * silent meanwhile, jumps along a few times a second. */
+  const live = { timer: 0, at: 0, to: 0, moved: false };
+  const showPosition = (ms) => {
+    live.to = Math.round(ms);
+    if (live.timer) return;
+    live.timer = setTimeout(() => {
+      live.timer = 0;
+      live.at = performance.now();
+      live.moved = true;
+      Spicetify.Player.seek(live.to);
+    }, Math.max(0, 200 - (performance.now() - live.at)));
+  };
+  const stopShowing = () => {
+    clearTimeout(live.timer);
+    const { moved } = live;
+    Object.assign(live, { timer: 0, moved: false });
+    return moved;
+  };
+  // Stop just short of the end, or letting go there skips the song.
+  const armTime = (progress) => {
+    const duration = Spicetify.Player.getDuration();
+    return Math.round(Math.max(0, Math.min(progress * duration, duration - 2000)));
+  };
+  let lifted = null;
   const tonearm = rvCreateTonearm({
-    onDrag: (degrees) => engine.push(degrees * RV_ARM_SPIN),
-    getLabel: (progress) => (progress === null ? "Pause" : clock(progress * Spicetify.Player.getDuration())),
-    onDrop(progress) {
+    // Lifted off the record, so it is silent until the arm is let go
+    onDrag(degrees, progress) {
       const player = Spicetify.Player;
+      if (!lifted) {
+        lifted = { wasPlaying: player.isPlaying(), start: player.getProgress() };
+        if (lifted.wasPlaying) player.pause();
+      }
+      engine.push(degrees * RV_ARM_SPIN);
+      if (progress !== null) showPosition(armTime(progress));
+    },
+    getLabel: (progress) => (progress === null ? "Pause" : clock(progress * Spicetify.Player.getDuration())),
+    onDrop(progress, cancelled) {
+      const player = Spicetify.Player;
+      const { wasPlaying, start } = lifted;
+      const moved = stopShowing();
+      lifted = null;
+      if (cancelled) {
+        if (moved) player.seek(start);
+        if (wasPlaying) player.play();
+        return;
+      }
       held = { progress, until: performance.now() + 1500 };
-      if (progress === null) return player.pause();
-      const duration = player.getDuration();
-      // Stop just short of the end, or letting go there skips the song.
-      player.seek(Math.round(Math.max(0, Math.min(progress * duration, duration - 2000))));
+      if (progress === null) return void (moved && player.seek(start));
+      player.seek(armTime(progress));
       if (!player.isPlaying()) player.play();
     },
   });
@@ -746,7 +786,8 @@ function createRealVinylUI(engine) {
     const r = record.getBoundingClientRect();
     return (Math.atan2(e.clientY - r.top - r.height / 2, e.clientX - r.left - r.width / 2) * 180) / Math.PI;
   };
-  const scrubTo = () => Math.min(Math.max(0, scrub.duration - 2000), Math.max(0, scrub.start + (scrub.turned / 360) * RV_TURN_SECONDS * 1000));
+  const msPerDegree = (RV_TURN_SECONDS * 1000) / 360;
+  const scrubTo = () => scrub.start + scrub.turned * msPerDegree;
   const showScrub = (e) => {
     const box = overlay.getBoundingClientRect();
     scrubLabel.hidden = false;
@@ -776,9 +817,10 @@ function createRealVinylUI(engine) {
     scrubLabel.hidden = true;
     overlay.classList.remove("rv-turning");
     // A push at the end carries on for a moment, like a platter
-    engine.letGo(keep && performance.now() - s.last.t < 80 ? s.speed * RV_HAND_GAIN : 0);
+    engine.letGo(keep && performance.now() - s.last.t < 80 && s.last.free ? s.speed * RV_HAND_GAIN : 0);
     const player = Spicetify.Player;
-    if (keep && Math.abs(to - s.start) > 150) player.seek(Math.round(to));
+    const jumped = stopShowing();
+    if (jumped || (keep && Math.abs(to - s.start) > 150)) player.seek(Math.round(keep ? to : s.start));
     if (s.wasPlaying) {
       held = { progress: (keep ? to : s.start) / s.duration, until: performance.now() + 1500 };
       player.play();
@@ -797,11 +839,15 @@ function createRealVinylUI(engine) {
     if (!scrub.on) hold(e);
     const a = around(e);
     const t = performance.now();
-    const by = ((a - scrub.last.a + 540) % 360) - 180;
+    // The record stops dead at the start and at the end of the song
+    const wanted = scrub.turned + ((a - scrub.last.a + 540) % 360) - 180;
+    const most = Math.max(0, scrub.duration - 2000 - scrub.start) / msPerDegree;
+    const by = Math.min(most, Math.max(-scrub.start / msPerDegree, wanted)) - scrub.turned;
     scrub.speed = scrub.speed * 0.6 + (by / Math.max(4, t - scrub.last.t)) * 1000 * 0.4;
-    scrub.last = { a, t };
+    scrub.last = { a, t, free: by !== 0 };
     scrub.turned += by;
     engine.turn(by * RV_HAND_GAIN);
+    showPosition(scrubTo());
     showScrub(e);
   });
   record.addEventListener("pointerup", () => endScrub(true));
@@ -975,6 +1021,9 @@ function createRealVinylUI(engine) {
     overlay.style.top = `${parseFloat(overlay.style.top) + lastBox.top - b.top}px`;
     requestAnimationFrame(() => guarded(watchChange));
   }
+  const veil = (img) => {
+    if (!holding.veiled.has(img)) holding.veiled.add(img), img.setAttribute("data-rv-cover", "");
+  };
   /* Moves the record onto the new cover once that has stopped sliding and fading. */
   function watchChange() {
     const h = holding;
@@ -988,7 +1037,7 @@ function createRealVinylUI(engine) {
     }
     if (!overlay.isConnected) mounted.root.append(overlay);
     if (found) {
-      if (!h.veiled.has(found.img)) h.veiled.add(found.img), found.img.setAttribute("data-rv-cover", "");
+      veil(found.img);
       let opacity = 1;
       for (let el = found.img.parentElement; el && el !== found.root; el = el.parentElement) opacity *= +getComputedStyle(el).opacity;
       const r = found.img.getBoundingClientRect();
@@ -1038,7 +1087,12 @@ function createRealVinylUI(engine) {
     });
   };
   const watcher = new MutationObserver((list) => {
-    if (list.some((m) => !overlay.contains(m.target) && !menu?.contains(m.target) && !backdrop.contains(m.target) && !setup?.contains(m.target))) queueSync();
+    if (list.some((m) => !overlay.contains(m.target) && !menu?.contains(m.target) && !backdrop.contains(m.target) && !setup?.contains(m.target))) {
+      const track = holding && rvCurrentTrack();
+      const found = track && rvFindCover(track);
+      if (found && engine.getState().source !== "none") veil(found.img); // at once, so the cover never shows
+      queueSync();
+    }
   });
 
   /* ---- background ---- */

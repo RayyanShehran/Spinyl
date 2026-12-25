@@ -201,22 +201,54 @@
   const clean = s => s.replace(/\s*[([][^)\]]*(deluxe|remaster|edition|version|expanded|anniversary|bonus|explicit|mono|stereo)[^)\]]*[)\]]/gi, "")
     .replace(/\s+-\s+(single|ep|.*remaster.*|.*edition.*)$/i, "").trim();
   const plain = s => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s\(\d+\)/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-  // Colored pressings come first, the most owned one at the top. Black ones are for when no colored one has a usable photo.
+  // Colored pressings come first: in the cover's colors, then the most owned. Black ones are for when no colored one has a usable photo.
   const COLORS = /\b(graphite|red|blue|green|yellow|orange|purple|violet|pink|white|cream|ivory|bone|gold|golden|silver|bronze|copper|gr[ae]y|smoke|clear|transparent|translucent|turquoise|teal|aqua|cyan|mint|olive|lime|amber|brown|tan|beige|magenta|lavender|lilac|maroon|burgundy|crimson|coral|peach|colou?red|multi-?colou?r(ed)?|marbled?|splatter|swirl|galaxy|tie-dye|glitter|glow|smoky|opaque)\b/i;
   const isColored = r => (r.formats || []).some(f => COLORS.test((f.text || "").replace(/\b(clear|opaque|white|gold|silver|red|blue|green|yellow|orange) (labels?|sleeves?|vinyl labels?|stamps?|stickers?|print|text|letters)\b/gi, "").replace(/[^,;/&+]*\bblack\b[^,;/&+]*/gi, m => m.replace(/\b(opaque|solid|translucent|transparent|clear|ice|glitter|smoky?|marbled?|galaxy|swirl)\b/gi, ""))));
+  // ---------- which pressing suits the cover ----------
+  // Discogs and MusicBrainz name the colors, so this needs no extra photos
+  const HUES = { red: "c4161c", crimson: "a01028", maroon: "6a1020", burgundy: "6a1028", coral: "ff7058", orange: "f07818", amber: "e89020", copper: "b06838", bronze: "a07038", brown: "6e4426", tan: "c8a070", beige: "e0cfaa", peach: "f8b890",
+    yellow: "f2d420", gold: "d0a030", golden: "d0a030", lime: "a4d820", green: "209040", olive: "707028", mint: "a0e0c0", teal: "108080", turquoise: "30c0b8", aqua: "50c8d8", cyan: "30c0e0", blue: "1c50b8", purple: "6c30a0", violet: "7838b0",
+    lavender: "b8a0e0", lilac: "c0a0d8", magenta: "d020a0", pink: "f080a8", white: "f2f2f0", cream: "f2e8cc", ivory: "f2ecd8", bone: "e6dcc4", silver: "b8bcc0", grey: "808488", gray: "808488", smoke: "707478", smoky: "707478", graphite: "505458", black: "141414" };
+  const lab = ([r, g, b]) => { // Oklab: distances there match how different two colors look
+    const [R, G, B] = [r, g, b].map(v => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    const l = Math.cbrt(0.4122 * R + 0.5363 * G + 0.0515 * B), m = Math.cbrt(0.2119 * R + 0.6807 * G + 0.1074 * B), s = Math.cbrt(0.0883 * R + 0.2817 * G + 0.63 * B);
+    return [0.2105 * l + 0.7936 * m - 0.0041 * s, 1.978 * l - 2.4286 * m + 0.4506 * s, 0.026 * l + 0.7828 * m - 0.8087 * s]; };
+  const NAMED = Object.fromEntries(Object.entries(HUES).map(([k, v]) => [k, lab([0, 2, 4].map(i => parseInt(v.slice(i, i + 2), 16)))]));
+  // Light and dark matter less than hue: photos are lit in all kinds of ways
+  const apart = (a, b) => Math.hypot(0.35 * (a[0] - b[0]), a[1] - b[1], a[2] - b[2]);
+  // An average of many shades comes out dull, so give it back some color. Grey stays grey, and pastels stay pale.
+  const vivid = ([l, a, b]) => { const c = Math.hypot(a, b), k = l > 0.8 || c < 0.03 ? 1 : Math.max(1, Math.min(1.9, 0.14 / c)); return [l, a * k, b * k]; };
+  async function coverColors(url) {
+    const img = url && await Promise.race([rvLoadArtwork(url), new Promise(r => setTimeout(r, 1500))]); if (!img) return [];
+    const c = document.createElement("canvas"); c.width = c.height = 96; const x = c.getContext("2d", { willReadFrequently: true }); x.imageSmoothingQuality = "high"; x.drawImage(img, 0, 0, 96, 96);
+    const d = x.getImageData(0, 0, 96, 96).data, main = rvMainColors(d).map(p => ({ lab: vivid(lab(p.rgb)), share: p.share }));
+    if (main.length) return main;
+    const sum = [0, 0, 0]; for (let i = 0; i < d.length; i++) if (i % 4 < 3) sum[i % 4] += d[i]; // a grey cover
+    return [{ lab: lab(sum.map(v => v / (d.length / 4))), share: 1 }];
+  }
+  // 0 for a pressing in the cover's colors, 1, 2, … the further off it is. In between for "marbled" and the like.
+  function mismatch(text, cover) {
+    const named = [...new Set((text || "").toLowerCase().match(/[a-z]+/g))].map(w => Object.hasOwn(NAMED, w) && NAMED[w]).filter(Boolean);
+    if (!cover.length) return 0; if (!named.length) return 1;
+    const far = n => Math.min(...cover.map(c => apart(n, c.lab) + 0.08 * (1 - c.share / cover[0].share)));
+    return Math.min(3, Math.floor(named.reduce((t, n) => t + far(n), 0) / named.length / 0.09));
+  }
   const SMALL = 230; // a record this few pixels wide looks bad on screen
   const SHARP = 400;
   const kind = o => o.px < SMALL ? 2 : o.dark ? 1 : 0;
   // In color before black, sharp before soft, then the most popular pressing
   const order = (a, b) => kind(a) - kind(b) || (b.px >= SHARP) - (a.px >= SHARP) || a.rank - b.rank || b.score + b.px / 600 - a.score - a.px / 600;
   // Calls onFirst as soon as the best record is known. The rest is for "Try another photo".
-  async function searchDiscogs(song, alive, onFirst) {
+  async function searchDiscogs(song, alive, cover, onFirst) {
     const album = clean(song.album);
     const found = await discogs("/database/search", { type: "release", format: "Vinyl", artist: song.artist, release_title: album, per_page: 100 });
     const want = plain(album), who = plain(song.artist);
     const all = (found.results || []).filter(r => { const t = plain(r.title || ""); return t.includes(want) && t.includes(who); })
       .sort((a, b) => (b.community?.have || 0) - (a.community?.have || 0));
-    const colored = all.filter(isColored).slice(0, 6), hits = [...colored, ...all.filter(r => !isColored(r)).slice(0, 4)];
+    const fit = r => mismatch((r.formats || []).map(f => f.text).join(" "), cover);
+    // Among the pressings most people own, those in the cover's colors first
+    const popular = all.filter(isColored).slice(0, 14).map(r => ({ r, off: fit(r) })).sort((a, b) => a.off - b.off).map(o => o.r);
+    const colored = popular.slice(0, 6), hits = [...colored, ...all.filter(r => !isColored(r)).slice(0, 4)];
     const results = hits.map(() => null); let first = null, next = 0;
     const best = () => {
       for (let i = 0; i < hits.length; i++) { const r = results[i]; if (!r) return null;
@@ -245,7 +277,7 @@
   // ---------- Cover Art Archive ----------
   // Needs no token. MusicBrainz knows the pressings, the archive has their photos, often sharper than those on Discogs.
   // It doesn't say how popular a pressing is, so its photos rank after the Discogs ones that are as good.
-  async function searchArchive(song, alive, onPhoto) {
+  async function searchArchive(song, alive, art, onPhoto) {
     const quote = t => `"${t.replace(/[\\"]/g, "\\$&")}"`, album = clean(song.album);
     const query = new URLSearchParams({ query: `release:${quote(album)} AND artist:${quote(song.artist)} AND format:*Vinyl`, fmt: "json", limit: 50 });
     let found = null;
@@ -256,7 +288,8 @@
       if (r.ok) found = await r.json(); else if (r.status !== 503) return;
     }
     const tint = r => isColored({ formats: [{ text: r.disambiguation }] });
-    const hits = (found?.releases || []).filter(r => plain(r.title || "").includes(plain(album))).sort((a, b) => tint(b) - tint(a)).slice(0, 8);
+    const cover = await art, off = r => tint(r) ? mismatch(r.disambiguation, cover) : 9;
+    const hits = (found?.releases || []).filter(r => plain(r.title || "").includes(plain(album))).sort((a, b) => off(a) - off(b)).slice(0, 8);
     await Promise.all(hits.map(async (r, i) => {
       try {
         const base = `https://archive.org/cors/mbid-${r.id}/`, a = await fetch(base + "index.json", { signal: AbortSignal.timeout(9000) }); if (!a.ok) return;
@@ -277,9 +310,10 @@
     const extra = []; let first = null, waiting = !ls.get("token"), own = [], error = null, enough; const found = new Promise(r => enough = r);
     const good = o => o && kind(o) === 0 && o.px >= SHARP;
     const show = o => { if (!first && o && alive()) { first = o; onFirst([o]); enough(); } };
-    const archive = searchArchive(song, alive, o => { extra.push(o); if (waiting && good(o)) show(o); }).catch(() => {});
+    const art = coverColors(song.art).catch(() => []);
+    const archive = searchArchive(song, alive, art, o => { extra.push(o); if (waiting && good(o)) show(o); }).catch(() => {});
     if (!waiting) {
-      try { own = await searchDiscogs(song, alive, ([o]) => { if (good(o)) show(o); }) || []; } catch (e) { error = e; if (e.message === "badtoken") throw e; }
+      try { own = await searchDiscogs(song, alive, await art, ([o]) => { if (good(o)) show(o); }) || []; } catch (e) { error = e; if (e.message === "badtoken") throw e; }
       waiting = true;
       if (!first) show(extra.filter(good).sort(order)[0]);
     }
@@ -466,8 +500,8 @@ function rvArmProgress(angle) {
 }
 
 /* ----------------------------------------------------------------- tonearm
- * onDrag(degrees) runs while the arm is moved by hand.
- * onDrop(progress) runs when the arm is let go: 0..1 on the record, null beside it.
+ * onDrag(degrees, progress) runs while the arm is moved by hand.
+ * onDrop(progress, cancelled) runs when the arm is let go: 0..1 on the record, null beside it.
  * getLabel(progress) is the text shown next to the needle meanwhile.
  */
 /* The end of a drag also counts as a click on whatever is under the mouse. */
@@ -592,7 +626,7 @@ function rvCreateTonearm({ onDrop, onDrag, getLabel }) {
       target = playing ? rvArmAngle(progress) : RV_GEO.restAngle;
     } else target = back;
     wake();
-    if (dropped && moved) onDrop(progress);
+    if (moved) onDrop(progress, !dropped);
   };
   grip.addEventListener("pointerdown", (e) => {
     if (e.button) return;
@@ -609,7 +643,7 @@ function rvCreateTonearm({ onDrop, onDrag, getLabel }) {
     if (!drag.moved) return;
     const before = target;
     target = Math.min(rvArmAngle(1), Math.max(RV_GEO.restAngle, drag.from + pointerAngle(e)));
-    onDrag(target - before);
+    onDrag(target - before, onRecord(target));
     const a = (target * Math.PI) / 180;
     label.hidden = false;
     label.textContent = getLabel(onRecord(target));
@@ -1097,16 +1131,56 @@ function createRealVinylUI(engine) {
   sleeve.alt = "";
   sleeve.draggable = false;
   const clock = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
+  /* Spotify's own progress bar follows the hand. It only moves when the song jumps, so the song,
+   * silent meanwhile, jumps along a few times a second. */
+  const live = { timer: 0, at: 0, to: 0, moved: false };
+  const showPosition = (ms) => {
+    live.to = Math.round(ms);
+    if (live.timer) return;
+    live.timer = setTimeout(() => {
+      live.timer = 0;
+      live.at = performance.now();
+      live.moved = true;
+      Spicetify.Player.seek(live.to);
+    }, Math.max(0, 200 - (performance.now() - live.at)));
+  };
+  const stopShowing = () => {
+    clearTimeout(live.timer);
+    const { moved } = live;
+    Object.assign(live, { timer: 0, moved: false });
+    return moved;
+  };
+  // Stop just short of the end, or letting go there skips the song.
+  const armTime = (progress) => {
+    const duration = Spicetify.Player.getDuration();
+    return Math.round(Math.max(0, Math.min(progress * duration, duration - 2000)));
+  };
+  let lifted = null;
   const tonearm = rvCreateTonearm({
-    onDrag: (degrees) => engine.push(degrees * RV_ARM_SPIN),
-    getLabel: (progress) => (progress === null ? "Pause" : clock(progress * Spicetify.Player.getDuration())),
-    onDrop(progress) {
+    // Lifted off the record, so it is silent until the arm is let go
+    onDrag(degrees, progress) {
       const player = Spicetify.Player;
+      if (!lifted) {
+        lifted = { wasPlaying: player.isPlaying(), start: player.getProgress() };
+        if (lifted.wasPlaying) player.pause();
+      }
+      engine.push(degrees * RV_ARM_SPIN);
+      if (progress !== null) showPosition(armTime(progress));
+    },
+    getLabel: (progress) => (progress === null ? "Pause" : clock(progress * Spicetify.Player.getDuration())),
+    onDrop(progress, cancelled) {
+      const player = Spicetify.Player;
+      const { wasPlaying, start } = lifted;
+      const moved = stopShowing();
+      lifted = null;
+      if (cancelled) {
+        if (moved) player.seek(start);
+        if (wasPlaying) player.play();
+        return;
+      }
       held = { progress, until: performance.now() + 1500 };
-      if (progress === null) return player.pause();
-      const duration = player.getDuration();
-      // Stop just short of the end, or letting go there skips the song.
-      player.seek(Math.round(Math.max(0, Math.min(progress * duration, duration - 2000))));
+      if (progress === null) return void (moved && player.seek(start));
+      player.seek(armTime(progress));
       if (!player.isPlaying()) player.play();
     },
   });
@@ -1149,7 +1223,8 @@ function createRealVinylUI(engine) {
     const r = record.getBoundingClientRect();
     return (Math.atan2(e.clientY - r.top - r.height / 2, e.clientX - r.left - r.width / 2) * 180) / Math.PI;
   };
-  const scrubTo = () => Math.min(Math.max(0, scrub.duration - 2000), Math.max(0, scrub.start + (scrub.turned / 360) * RV_TURN_SECONDS * 1000));
+  const msPerDegree = (RV_TURN_SECONDS * 1000) / 360;
+  const scrubTo = () => scrub.start + scrub.turned * msPerDegree;
   const showScrub = (e) => {
     const box = overlay.getBoundingClientRect();
     scrubLabel.hidden = false;
@@ -1179,9 +1254,10 @@ function createRealVinylUI(engine) {
     scrubLabel.hidden = true;
     overlay.classList.remove("rv-turning");
     // A push at the end carries on for a moment, like a platter
-    engine.letGo(keep && performance.now() - s.last.t < 80 ? s.speed * RV_HAND_GAIN : 0);
+    engine.letGo(keep && performance.now() - s.last.t < 80 && s.last.free ? s.speed * RV_HAND_GAIN : 0);
     const player = Spicetify.Player;
-    if (keep && Math.abs(to - s.start) > 150) player.seek(Math.round(to));
+    const jumped = stopShowing();
+    if (jumped || (keep && Math.abs(to - s.start) > 150)) player.seek(Math.round(keep ? to : s.start));
     if (s.wasPlaying) {
       held = { progress: (keep ? to : s.start) / s.duration, until: performance.now() + 1500 };
       player.play();
@@ -1200,11 +1276,15 @@ function createRealVinylUI(engine) {
     if (!scrub.on) hold(e);
     const a = around(e);
     const t = performance.now();
-    const by = ((a - scrub.last.a + 540) % 360) - 180;
+    // The record stops dead at the start and at the end of the song
+    const wanted = scrub.turned + ((a - scrub.last.a + 540) % 360) - 180;
+    const most = Math.max(0, scrub.duration - 2000 - scrub.start) / msPerDegree;
+    const by = Math.min(most, Math.max(-scrub.start / msPerDegree, wanted)) - scrub.turned;
     scrub.speed = scrub.speed * 0.6 + (by / Math.max(4, t - scrub.last.t)) * 1000 * 0.4;
-    scrub.last = { a, t };
+    scrub.last = { a, t, free: by !== 0 };
     scrub.turned += by;
     engine.turn(by * RV_HAND_GAIN);
+    showPosition(scrubTo());
     showScrub(e);
   });
   record.addEventListener("pointerup", () => endScrub(true));
@@ -1378,6 +1458,9 @@ function createRealVinylUI(engine) {
     overlay.style.top = `${parseFloat(overlay.style.top) + lastBox.top - b.top}px`;
     requestAnimationFrame(() => guarded(watchChange));
   }
+  const veil = (img) => {
+    if (!holding.veiled.has(img)) holding.veiled.add(img), img.setAttribute("data-rv-cover", "");
+  };
   /* Moves the record onto the new cover once that has stopped sliding and fading. */
   function watchChange() {
     const h = holding;
@@ -1391,7 +1474,7 @@ function createRealVinylUI(engine) {
     }
     if (!overlay.isConnected) mounted.root.append(overlay);
     if (found) {
-      if (!h.veiled.has(found.img)) h.veiled.add(found.img), found.img.setAttribute("data-rv-cover", "");
+      veil(found.img);
       let opacity = 1;
       for (let el = found.img.parentElement; el && el !== found.root; el = el.parentElement) opacity *= +getComputedStyle(el).opacity;
       const r = found.img.getBoundingClientRect();
@@ -1441,7 +1524,12 @@ function createRealVinylUI(engine) {
     });
   };
   const watcher = new MutationObserver((list) => {
-    if (list.some((m) => !overlay.contains(m.target) && !menu?.contains(m.target) && !backdrop.contains(m.target) && !setup?.contains(m.target))) queueSync();
+    if (list.some((m) => !overlay.contains(m.target) && !menu?.contains(m.target) && !backdrop.contains(m.target) && !setup?.contains(m.target))) {
+      const track = holding && rvCurrentTrack();
+      const found = track && rvFindCover(track);
+      if (found && engine.getState().source !== "none") veil(found.img); // at once, so the cover never shows
+      queueSync();
+    }
   });
 
   /* ---- background ---- */
