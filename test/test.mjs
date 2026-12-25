@@ -56,7 +56,7 @@ await p.click('.rv-menu >> text=Tonearm');await p.click('text=Album color backgr
 const place=()=>S(()=>{const o=document.querySelector('.rv-overlay'),a=o.getBoundingClientRect(),c=o.parentElement.querySelector('img').getBoundingClientRect();return{n:document.querySelectorAll('.rv-overlay').length,fit:Math.max(Math.abs(a.x-c.x),Math.abs(a.y-c.y),Math.abs(a.width-c.width))}});
 // song change, Spotify swapping its DOM, old layout
 const col=()=>S(()=>getComputedStyle(document.documentElement).getPropertyValue('--rv-head'));const c1=await col();
-await S(()=>song(2,'old'));await wait(1800);s=await place();ok('older panel layout + new song',s.n==1&&s.fit<1&&await col()!=c1);await p.screenshot({path:'screenshots/panel2.png'});
+await S(()=>song(2,'old'));await wait(1800);s=await place();{const r=await S(()=>__realVinyl.ui.report());ok('problem report: names the surface and the cover, not the token',/mounted: panel/.test(r)&&r.includes('art 222222')&&!r.includes('demo'))}ok('older panel layout + new song',s.n==1&&s.fit<1&&await col()!=c1);await p.screenshot({path:'screenshots/panel2.png'});
 await S(()=>{document.querySelector('aside .card img').src=U(3);n=3;fire('songchange')});await wait(1500);s=await place();ok('image swapped in place',s.fit<1);
 // how light the background gets, and whether it has any color
 for(const k of[1,2,3]){await S(`song(${k})`);await wait(1800);const r=await S(()=>{const c=[...document.querySelectorAll('.rv-bg canvas')];const d=c[0].getContext('2d').getImageData(0,0,512,512).data;let m=0,sat=0;const l=x=>(x/=255)<=.04045?x/12.92:((x+.055)/1.055)**2.4;for(let i=0;i<d.length;i+=4){m=Math.max(m,.2126*l(d[i])+.7152*l(d[i+1])+.0722*l(d[i+2]));sat+=(Math.max(d[i],d[i+1],d[i+2])-Math.min(d[i],d[i+1],d[i+2]))/(d.length/4)}return{white:1.05/(m+.05),sat,layers:c.length}});ok(`background ${k}: white text contrast at its lightest ${r.white.toFixed(1)}, colorfulness ${r.sat.toFixed(0)}`,r.white>=4.9&&(k==3||r.sat>25)&&r.layers==2)}
@@ -82,9 +82,13 @@ const seen=()=>S(()=>+getComputedStyle(document.querySelector('.rv-more')).opaci
 await p.setViewportSize({width:1000,height:640});await wait(200);await wait(300);s=await st();ok('follows a resize',good(s));
 await p.setViewportSize({width:1280,height:760});await S(()=>full2(false));await wait(400);s=await st();ok('returns to the panel',good(s)&&!s.fs);
 await S(()=>document.querySelector('aside').innerHTML='');await wait(200);ok('panel closed: nothing left behind',await S(()=>!document.querySelector('.rv-overlay,[data-rv-cover],[data-rv-tint],[data-rv-frame],[data-rv-clear],.rv-bg')));
-await S(()=>profileItem());await wait(100);ok('options reachable without a cover',await p.locator('.rv-menu').count()==1);
+await S(()=>profileItem());await wait(100);ok('options reachable without a cover',await p.locator('.rv-menu').count()==1);await p.keyboard.press('Escape');
+await p.keyboard.press('Alt+v');ok('Alt+V opens the options',await p.locator('.rv-menu >> text=Discogs token').count()==1);await p.keyboard.press('Alt+v');ok('and closes them',!(await p.locator('.rv-menu').count()));
+await p.keyboard.press('Alt+v');await p.click('.rv-menu >> text=Discogs token');await p.fill('#rv-token','');await p.keyboard.press('Escape');
 await S(()=>{const m=document.getElementById('main-view');m.innerHTML=`<img src="${U(1)}" style="width:400px;height:400px">`});await wait(300);ok('album page cover is left alone',!(await p.locator('.rv-overlay').count()));
 const fresh=async()=>{await S(()=>new Promise(r=>{const q=indexedDB.open('real-vinyl',1);q.onsuccess=()=>{const t=q.result.transaction('discs','readwrite');t.objectStore('discs').clear();t.oncomplete=r}}));await p.reload();await p.waitForFunction(()=>document.querySelector('.rv-credit')?.href.includes('/release/'),null,{timeout:15000});return S(()=>document.querySelector('.rv-credit').href.split('/').pop())};
 graphite=false;ok('no graphite pressing: the colored one',await fresh()=='9');colored=false;ok('nor a colored one: the most popular',await fresh()=='8');
+await p.addInitScript(()=>{Storage.prototype.setItem=new Proxy(Storage.prototype.setItem,{apply:(f,t,a)=>a[0]=='real-vinyl:token'&&a[1]=='demo'?undefined:Reflect.apply(f,t,a)})});await S(()=>localStorage.removeItem('real-vinyl:token'));await p.reload();await wait(900);
+ok('no token: a setup card asks for one',await p.locator('.rv-setup').count()==1);await p.screenshot({path:'screenshots/setup.png'});await p.click('text=Add token');await p.fill('#rv-token','mine');await p.keyboard.press('Enter');await wait(300);ok('token saved from the card, card gone',await S(()=>localStorage['real-vinyl:token'])=='mine'&&!(await p.locator('.rv-setup').count()));
 }
 ok('no page errors '+errs.join('|'),!errs.length);await b.close();

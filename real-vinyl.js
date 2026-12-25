@@ -838,6 +838,12 @@ img[data-rv-cover] { opacity: 0 !important; }
   padding: 10px 12px; border: 0; border-radius: 2px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .rv-menu button:hover:not(:disabled), .rv-menu button:focus-visible { background: rgb(255 255 255 / .1); outline: none; }
 .rv-menu button:disabled { opacity: .4; cursor: default; }
+.rv-setup { right: 24px; bottom: 104px; padding: 8px; z-index: 9999; }
+.rv-setup p { color: #eaeaea; }
+.rv-setup div { display: flex; gap: 8px; padding: 4px 8px 8px; }
+.rv-setup button { justify-content: center; padding: 6px 12px; border-radius: 999px; font-weight: 700; }
+.rv-setup button:first-child { background: #fff; color: #000; }
+.rv-setup button:first-child:hover:not(:disabled) { background: #f0f0f0; }
 .rv-menu hr { height: 1px; margin: 0; border: 0; background: rgb(255 255 255 / .1); }
 .rv-menu button span { color: #b3b3b3; }
 .rv-menu svg { flex: none; color: #1ed760; }
@@ -1098,7 +1104,7 @@ function createRealVinylUI(engine) {
     });
   };
   const watcher = new MutationObserver((list) => {
-    if (list.some((m) => !overlay.contains(m.target) && !menu?.contains(m.target) && !backdrop.contains(m.target))) queueSync();
+    if (list.some((m) => !overlay.contains(m.target) && !menu?.contains(m.target) && !backdrop.contains(m.target) && !setup?.contains(m.target))) queueSync();
   });
 
   /* ---- background ---- */
@@ -1182,7 +1188,7 @@ function createRealVinylUI(engine) {
     if (!menu.contains(e.target) && !more.contains(e.target)) closeMenu();
   }
 
-  function openMenu(anchor) {
+  function openMenu(anchor, startAtToken) {
     closeMenu();
     const state = engine.getState();
     menu = document.createElement("div");
@@ -1212,9 +1218,10 @@ function createRealVinylUI(engine) {
       menu.append(b);
     };
     const line = () => menu.append(document.createElement("hr"));
-    if (state.note) {
+    const hint = !mounted ? "Open the Now Playing panel or full screen to see the record." : state.note;
+    if (hint) {
       const p = document.createElement("p");
-      p.textContent = state.note;
+      p.textContent = hint;
       menu.append(p);
       line();
     }
@@ -1236,6 +1243,12 @@ function createRealVinylUI(engine) {
     }, { checked: tintOn });
     line();
     item("Discogs token", showToken, { keepOpen: true });
+    item("Copy problem report", () => {
+      navigator.clipboard.writeText(report()).then(
+        () => Spicetify.showNotification?.("Copied. Paste it into the chat."),
+        () => Spicetify.showNotification?.("Couldn't copy the report.", true),
+      );
+    });
 
     const layer = document.fullscreenElement || document.body;
     layer.append(menu);
@@ -1259,6 +1272,7 @@ function createRealVinylUI(engine) {
       const all = [...menu.querySelectorAll("button:not(:disabled)")];
       all[(all.indexOf(document.activeElement) + step + all.length) % all.length]?.focus();
     });
+    if (startAtToken) showToken();
 
     function showToken() {
       menu.setAttribute("role", "dialog");
@@ -1280,6 +1294,65 @@ function createRealVinylUI(engine) {
       position();
       input.focus();
     }
+  }
+
+  /* ---- ways to the options that need nothing from Spotify's UI ---- */
+  document.addEventListener("keydown", (e) => {
+    if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.code !== "KeyV") return;
+    e.preventDefault();
+    e.stopPropagation();
+    menu ? closeMenu() : openMenu(null);
+  }, true);
+
+  let setup = null;
+  function showSetup() {
+    const wanted = !engine.getState().hasToken && store.get("setup") !== "later";
+    if (!wanted || setup) {
+      if (!wanted) setup?.remove(), (setup = null);
+      return;
+    }
+    setup = document.createElement("div");
+    setup.className = "rv-menu rv-setup";
+    setup.setAttribute("role", "dialog");
+    setup.setAttribute("aria-label", "Set up Real Vinyl");
+    setup.innerHTML =
+      "<p><b>Real Vinyl is on</b><br>Add a free Discogs token so it can find photos of your albums' records. Press Alt+V to open the options at any time.</p>" +
+      '<div><button type="button">Add token</button><button type="button">Not now</button></div>';
+    const [add, later] = setup.querySelectorAll("button");
+    add.addEventListener("click", () => openMenu(null, true));
+    later.addEventListener("click", () => {
+      store.set("setup", "later");
+      showSetup();
+    });
+    document.body.append(setup);
+  }
+
+  /* What the add-on sees of Spotify's page, for finding out why a cover isn't recognised. No token, no account data. */
+  function report() {
+    const track = rvCurrentTrack();
+    const path = (el) => {
+      const steps = [];
+      for (; el && el !== document.body; el = el.parentElement) {
+        const id = el.id ? `#${el.id}` : "";
+        const test = el.dataset.testid ? `[${el.dataset.testid}]` : "";
+        const off = ["inert", "hidden", "aria-hidden"].filter((n) => el.hasAttribute(n)).map((n) => `!${n}`).join("");
+        steps.push(`${el.tagName.toLowerCase()}${id}${test}${off}.${[...el.classList].slice(0, 2).join(".")}`);
+      }
+      return steps.slice(0, 14).join(" < ");
+    };
+    const big = [...document.querySelectorAll("img, video, canvas, [style*='background-image']")].filter((el) => !el.closest(".rv-overlay, .rv-bg") && el.offsetWidth >= 100);
+    return [
+      `Real Vinyl report, window ${innerWidth}x${innerHeight}`,
+      navigator.userAgent,
+      `mounted: ${mounted ? mounted.surface : "no"}, record: ${engine.getState().source}, token saved: ${engine.getState().hasToken}, background: ${tintOn}/${!!undoTint}`,
+      `note: ${engine.getState().note}`,
+      `track: ${track ? [...track.artIds].join(", ") || "no artwork ids" : "none"}`,
+      `surfaces: ${RV_SURFACES.map((s) => `${s.name}=${!!s.find()}`).join(", ")}`,
+      ...big.slice(0, 12).map((el) => {
+        const r = el.getBoundingClientRect();
+        return `- ${el.tagName.toLowerCase()} ${Math.round(r.width)}x${Math.round(r.height)} at ${Math.round(r.left)},${Math.round(r.top)} art ${rvArtId(el.currentSrc || el.src) || "none"}\n  ${path(el)}`;
+      }),
+    ].join("\n");
   }
 
   /* ---- playback ---- */
@@ -1307,6 +1380,7 @@ function createRealVinylUI(engine) {
     credit.href = discogsUrl || "https://www.discogs.com/";
     place();
     applyTint();
+    showSetup();
   }
 
   Spicetify.Player.addEventListener("songchange", () => { held = null; tick(); queueSync(); });
@@ -1320,7 +1394,7 @@ function createRealVinylUI(engine) {
   refresh();
   tick();
   queueSync();
-  return { refresh, tonearm, isShown: () => !!mounted };
+  return { refresh, tonearm, report, isShown: () => !!mounted };
 }
 
 

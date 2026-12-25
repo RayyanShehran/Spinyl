@@ -17,7 +17,7 @@ spicetify apply
 - Click the record to see it with its album cover, and click again to go back.
 - A graphite pressing is shown when Discogs has a photo of one. Next come colored and marbled pressings, then the one most people own.
 
-Hover over the record and open the "…" menu to add a Discogs token. The same options are under Real Vinyl options in Spotify's profile menu.
+Hover over the record and open the "…" menu to add a Discogs token. Alt+V opens the same options anywhere in Spotify.
 
 ## Change it
 
