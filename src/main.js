@@ -1,6 +1,6 @@
 // Real Vinyl for Spotify (Spicetify extension)
 // Puts the album's actual record, spinning with the music, where Spotify shows the cover.
-// Order: your own photo > disc photo from Discogs > a made-up pressing in the cover's colors.
+// Order: your own photo > disc photo from Discogs > Spotify's own cover. Only real records are shown.
 (function realVinyl() {
   const S = window.Spicetify;
   if (!S || !S.Player || !S.Player.data || !S.Platform || !document.body) { setTimeout(realVinyl, 300); return; }
@@ -132,25 +132,6 @@
     x.putImageData(out, 0, 0); return c;
   }
 
-  function coverDisc(img) {
-    // marbled vinyl in the cover's colors; plain black if the cover's pixels can't be read
-    if (img) try { return rvPressing(img, song?.id, SIZE); } catch {}
-    const c = document.createElement("canvas"); c.width = c.height = SIZE;
-    const x = c.getContext("2d"), R = SIZE / 2;
-    x.fillStyle = "#121213"; x.beginPath(); x.arc(R, R, R - 1, 0, 7); x.fill();
-    for (let r = R * 0.4; r < R * 0.965; r += 2.6) {
-      x.strokeStyle = `rgba(255,255,255,${0.02 + 0.03 * Math.abs(Math.sin(r * 0.31) * Math.sin(r * 0.047))})`;
-      x.lineWidth = 1; x.beginPath(); x.arc(R, R, r, 0, 7); x.stroke();
-    }
-    x.strokeStyle = "#08080a"; x.lineWidth = 4;
-    for (const r of [0.5, 0.63, 0.78]) { x.beginPath(); x.arc(R, R, R * r, 0, 7); x.stroke(); }
-    const l = R * 0.345; x.save(); x.beginPath(); x.arc(R, R, l, 0, 7); x.clip();
-    if (img) { const s = Math.max(2 * l / img.width, 2 * l / img.height); x.drawImage(img, R - img.width * s / 2, R - img.height * s / 2, img.width * s, img.height * s); }
-    else { x.fillStyle = "#c9c3b5"; x.fillRect(0, 0, SIZE, SIZE); }
-    x.restore(); x.fillStyle = "#050505"; x.beginPath(); x.arc(R, R, R * 0.022, 0, 7); x.fill();
-    return c;
-  }
-
   // ---------- Discogs ----------
   const loadImg = (src, cross) => new Promise((res, rej) => { const i = new Image(); if (cross) i.crossOrigin = "anonymous";
     i.onload = () => res(i); i.onerror = () => rej(new Error("image")); i.src = src; });
@@ -202,8 +183,8 @@
   function paint(src) { dctx.clearRect(0, 0, SIZE, SIZE); dctx.drawImage(src, 0, 0, SIZE, SIZE); }
   const text = () => ui?.refresh();
   async function showChoice() { const c = choices[pick]; if (!c) return; const mine = job, i = await loadImg(c.url); if (mine === job) { paint(i); text(); } }
-  async function showCover(why) { const mine = job; note = why; let i = null; try { i = await loadImg(song.art, true); } catch { try { i = await loadImg(song.art); } catch {} }
-    if (mine === job && !choices.length) { paint(coverDisc(i)); text(); } }
+  // No real photo: nothing is made up, Spotify's cover stays and the menu says why
+  const showNone = why => { note = why; text(); };
 
   async function update(force) {
     const s = readSong(); if (!s) { text(); return; }
@@ -212,17 +193,17 @@
     const own = await load("own:" + s.id); if (!alive()) return;
     if (own) { choices = [{ url: own, own: true }]; return showChoice(); }
     const kept = await load("dg:" + s.id); if (!alive()) return;
-    if (kept && Date.now() - kept.at < SIX_HOURS) { choices = kept.list; shownAt = kept.at; return choices.length ? showChoice() : showCover("No photo of this record found, so this one is made from the cover's colors."); }
+    if (kept && Date.now() - kept.at < SIX_HOURS) { choices = kept.list; shownAt = kept.at; return choices.length ? showChoice() : showNone("No photo of this record on Discogs. You can add your own."); }
     if (kept) drop("dg:" + s.id);
-    if (!ls.get("token")) return showCover("Add a Discogs token to find the real record, or use your own photo.");
+    if (!ls.get("token")) return showNone("Add a Discogs token to find the real record, or use your own photo.");
     if (!ui.isShown()) { song = null; return; } // don't search while hidden
-    await showCover("Looking for the real record…"); if (!alive()) return;
+    showNone("Looking for the real record…");
     try {
       const list = await searchDiscogs(s, alive); if (!alive() || !list) return;
       choices = list; shownAt = Date.now(); save("dg:" + s.id, { at: shownAt, list });
-      if (list.length) showChoice(); else { note = "No photo of this record found, so this one is made from the cover's colors."; text(); }
+      if (list.length) showChoice(); else { note = "No photo of this record on Discogs. You can add your own."; text(); }
     } catch (e) { if (!alive()) return;
-      note = { badtoken: "Discogs didn't accept that token. Paste a new one under Discogs token.", busy: "Discogs is busy. Skip back to this song in a minute." }[e.message] || "Couldn't reach Discogs, so this one is made from the cover's colors."; if (e.message === "badtoken") tell(note, true); text(); }
+      note = { badtoken: "Discogs didn't accept that token. Paste a new one under Discogs token.", busy: "Discogs is busy. Skip back to this song in a minute." }[e.message] || "Couldn't reach Discogs. Skip back to this song to try again."; if (e.message === "badtoken") tell(note, true); text(); }
   }
 
   async function useOwn(f) {
@@ -245,7 +226,7 @@
       const on = S.Player.isPlaying(); vel += ((on ? 200 : 0) - vel) * (1 - Math.exp(-dt / (on ? 0.35 : 0.6))); if (!on && vel < 0.4) vel = 0; // 200 degrees a second is 33 1/3 rpm
       ang = (ang + vel * dt) % 360; disc.style.transform = `rotate(${ang}deg)`;
     }
-    crackle(S.Player.isPlaying());
+    crackle(S.Player.isPlaying() && choices.length > 0);
     requestAnimationFrame(frame);
   }
 
@@ -259,8 +240,6 @@
 
   // ---------- Spotify's screens ----------
 /*@@ui.js@@*/
-
-/*@@pressing.js@@*/
 
   const discogsLink = c => c?.link && /^https:\/\/www\.discogs\.com\//.test(c.link) ? c.link : "https://www.discogs.com";
   ui = createRealVinylUI({

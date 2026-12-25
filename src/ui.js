@@ -165,8 +165,8 @@ function rvToOklch(r, g, b) {
   ];
 }
 
-/* The hues in RGBA pixels, strongest first, and how light the picture is. */
-function rvHues(data) {
+/* Two colors from RGBA pixels, kept dark enough for Spotify's white text. */
+function rvPalette(data) {
   const bins = Array.from({ length: 24 }, () => ({ w: 0, l: 0, c: 0, x: 0, y: 0 }));
   let grayL = 0;
   let count = 0;
@@ -183,19 +183,13 @@ function rvHues(data) {
     bin.x += Math.cos((h * Math.PI) / 180) * w;
     bin.y += Math.sin((h * Math.PI) / 180) * w;
   }
-  const hues = bins
+  const found = bins
     .filter((b) => b.w > count * 0.002)
     .sort((a, b) => b.w - a.w)
     .map((b) => ({ w: b.w, l: b.l / b.w, c: b.c / b.w, h: ((Math.atan2(b.y, b.x) * 180) / Math.PI + 360) % 360 }));
-  return { hues, light: grayL / Math.max(1, count) };
-}
-
-/* Two colors from RGBA pixels, kept dark enough for Spotify's white text. */
-function rvPalette(data) {
-  const { hues: found, light } = rvHues(data);
   const css = (l, c, h) => `oklch(${l.toFixed(3)} ${c.toFixed(3)} ${h.toFixed(1)})`;
   if (!found.length) {
-    const l = 0.2 + light * 0.16;
+    const l = 0.2 + (grayL / Math.max(1, count)) * 0.16;
     return [css(l, 0, 0), css(l * 0.6, 0, 0)];
   }
   const first = found[0];
@@ -308,7 +302,7 @@ img[data-rv-cover] { opacity: 0 !important; }
 
 .rv-overlay { position: absolute; z-index: 1; pointer-events: none; container-type: size; }
 .rv-record { position: absolute; inset: 0; }
-.rv-tonearm[hidden] { display: none; }
+.rv-tonearm[hidden], .rv-empty > :not(.rv-more) { display: none; }
 /* Its inner line keeps a black record visible on Spotify's dark panel. */
 .rv-record::before { content: ""; position: absolute; inset: 0; border-radius: 50%;
   z-index: 1; box-shadow: 1.2cqw 1.6cqw 4cqw rgb(0 0 0 / .5), inset 0 0 0 1px rgb(255 255 255 / .14); }
@@ -466,15 +460,21 @@ function createRealVinylUI(engine) {
   }
   const resizes = new ResizeObserver(place);
 
+  // Only a real record hides the cover. Without one the overlay holds just the options button.
+  function dress(on) {
+    if (!mounted) return;
+    mounted.img.toggleAttribute("data-rv-cover", on);
+    for (const f of mounted.frames) f.toggleAttribute("data-rv-frame", on);
+  }
+
   function unmount() {
     if (!mounted) return;
     resizes.disconnect();
     closeMenu();
     overlay.remove();
-    mounted.img.removeAttribute("data-rv-cover");
     mounted.host.removeAttribute("data-rv-host");
     if (mounted.madeRelative) mounted.host.style.position = "";
-    for (const f of mounted.frames) f.removeAttribute("data-rv-frame");
+    dress(false);
     mounted.root.removeAttribute("data-rv-tint");
     mounted = null;
   }
@@ -489,9 +489,8 @@ function createRealVinylUI(engine) {
     const madeRelative = getComputedStyle(host).position === "static";
     mounted = { ...found, host, frames, madeRelative };
     if (madeRelative) host.style.position = "relative";
-    img.setAttribute("data-rv-cover", "");
     host.setAttribute("data-rv-host", "");
-    for (const f of frames) f.setAttribute("data-rv-frame", "");
+    dress(engine.getState().source !== "none");
     host.append(overlay);
     place();
     resizes.observe(img);
@@ -638,7 +637,7 @@ function createRealVinylUI(engine) {
         '<label for="rv-token">Discogs token</label>' +
         '<p>Paste a free token from <a href="https://www.discogs.com/settings/developers" target="_blank" rel="noopener noreferrer">your Discogs developer settings</a>. It stays on this computer.</p>' +
         '<input id="rv-token" type="password" autocomplete="off" spellcheck="false"><button type="submit">Save token</button>' +
-        "<p>This application uses Discogs' API but is not affiliated with, sponsored or endorsed by Discogs.</p>";
+        "<p>This application uses Discogs' API but is not affiliated with, sponsored or endorsed by Discogs. 'Discogs' is a trademark of Zink Media, LLC.</p>";
       const input = form.querySelector("input");
       if (state.hasToken) input.placeholder = "Token saved";
       form.addEventListener("submit", (e) => {
@@ -663,6 +662,8 @@ function createRealVinylUI(engine) {
   function refresh() {
     const { source, discogsUrl } = engine.getState();
     const discogs = source === "discogs";
+    overlay.classList.toggle("rv-empty", source === "none");
+    dress(source !== "none");
     credit.hidden = !discogs;
     credit.style.display = discogs ? "" : "none";
     credit.href = discogsUrl || "https://www.discogs.com/";
