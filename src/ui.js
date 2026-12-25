@@ -8,7 +8,7 @@
  * engine = {
  *   element           the canvas that shows the record
  *   grab(), turn(degrees), letGo(degrees per second)   the record in the user's hand
- *   spinSpeed         degrees a second while playing
+ *   push(degrees)     turns the record smoothly while the arm is moved
  *   fit(width)        the record is now this wide on the page
  *   settings          { get(key), set(key, text) }
  *   getState() -> { source: "discogs" | "own" | "none", discogsUrl, note,
@@ -63,6 +63,7 @@ function rvArmProgress(angle) {
 }
 
 /* ----------------------------------------------------------------- tonearm
+ * onDrag(degrees) runs while the arm is moved by hand.
  * onDrop(progress) runs when the arm is let go: 0..1 on the record, null beside it.
  * getLabel(progress) is the text shown next to the needle meanwhile.
  */
@@ -73,7 +74,7 @@ function rvSwallowClick() {
   setTimeout(() => removeEventListener("click", swallow, true));
 }
 
-function rvCreateTonearm({ onDrop, getLabel }) {
+function rvCreateTonearm({ onDrop, onDrag, getLabel }) {
   const { pivot, arm, base, shadowPad: pad, armLength: L } = RV_GEO;
   const root = document.createElement("div");
   root.className = "rv-tonearm";
@@ -203,7 +204,9 @@ function rvCreateTonearm({ onDrop, getLabel }) {
     if (!drag) return;
     if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 4) drag.moved = true;
     if (!drag.moved) return;
+    const before = target;
     target = Math.min(rvArmAngle(1), Math.max(RV_GEO.restAngle, drag.from + pointerAngle(e)));
+    onDrag(target - before);
     const a = (target * Math.PI) / 180;
     label.hidden = false;
     label.textContent = getLabel(onRecord(target));
@@ -434,6 +437,9 @@ const RV_GROW_BOTH = 1.15;
 const RV_BOTH_SHIFT = 0.66; // how far the record is out of its sleeve, as a share of its width
 
 /* How far the arm on its rest reaches past the record's right edge, as a share of its width */
+const RV_HAND_GAIN = 1.6; // the record turns this much more than the mouse
+const RV_TURN_SECONDS = 15; // of the song, per turn of the mouse
+const RV_ARM_SPIN = 100; // degrees the record turns per degree of the arm
 const RV_ARM_REACH = 0.045;
 
 function rvFreeBox(img, root, host, both, arm, inPanel) {
@@ -689,6 +695,7 @@ function createRealVinylUI(engine) {
   sleeve.draggable = false;
   const clock = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
   const tonearm = rvCreateTonearm({
+    onDrag: (degrees) => engine.push(degrees * RV_ARM_SPIN),
     getLabel: (progress) => (progress === null ? "Pause" : clock(progress * Spicetify.Player.getDuration())),
     onDrop(progress) {
       const player = Spicetify.Player;
@@ -730,7 +737,7 @@ function createRealVinylUI(engine) {
   record.addEventListener("click", toggleBoth);
 
   /* ---- the record in the hand: holding it stops it, turning it moves through the song ---- */
-  let scrub = null;
+  let scrub = null; // turned: degrees by the mouse
   const scrubLabel = document.createElement("div");
   scrubLabel.className = "rv-time";
   scrubLabel.hidden = true;
@@ -739,7 +746,7 @@ function createRealVinylUI(engine) {
     const r = record.getBoundingClientRect();
     return (Math.atan2(e.clientY - r.top - r.height / 2, e.clientX - r.left - r.width / 2) * 180) / Math.PI;
   };
-  const scrubTo = () => Math.min(Math.max(0, scrub.duration - 2000), Math.max(0, scrub.start + (scrub.turned / engine.spinSpeed) * 1000));
+  const scrubTo = () => Math.min(Math.max(0, scrub.duration - 2000), Math.max(0, scrub.start + (scrub.turned / 360) * RV_TURN_SECONDS * 1000));
   const showScrub = (e) => {
     const box = overlay.getBoundingClientRect();
     scrubLabel.hidden = false;
@@ -769,7 +776,7 @@ function createRealVinylUI(engine) {
     scrubLabel.hidden = true;
     overlay.classList.remove("rv-turning");
     // A push at the end carries on for a moment, like a platter
-    engine.letGo(keep && performance.now() - s.last.t < 80 ? s.speed : 0);
+    engine.letGo(keep && performance.now() - s.last.t < 80 ? s.speed * RV_HAND_GAIN : 0);
     const player = Spicetify.Player;
     if (keep && Math.abs(to - s.start) > 150) player.seek(Math.round(to));
     if (s.wasPlaying) {
@@ -794,7 +801,7 @@ function createRealVinylUI(engine) {
     scrub.speed = scrub.speed * 0.6 + (by / Math.max(4, t - scrub.last.t)) * 1000 * 0.4;
     scrub.last = { a, t };
     scrub.turned += by;
-    engine.turn(by);
+    engine.turn(by * RV_HAND_GAIN);
     showScrub(e);
   });
   record.addEventListener("pointerup", () => endScrub(true));

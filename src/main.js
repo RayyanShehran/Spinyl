@@ -306,12 +306,16 @@
   // ---------- motion ----------
   const SPIN = 80; // degrees a second. A real record does 200, which looks hectic at this size
   let inHand = false; // held by the mouse
+  let flick = false; // still running on from a push
+  let owed = 0; // degrees still to turn because the arm was moved
   let ang = 0, vel = 0, last = performance.now();
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     if (ui.isShown() && !inHand) {
-      const on = S.Player.isPlaying(); vel += ((on ? SPIN : 0) - vel) * (1 - Math.exp(-dt / (on ? 0.35 : 0.6))); if (!on && vel < 0.4) vel = 0;
-      ang = (ang + vel * dt) % 360; disc.style.transform = `rotate(${ang}deg)`;
+      const on = S.Player.isPlaying(); const to = on ? SPIN : 0; vel += (to - vel) * (1 - Math.exp(-dt / (flick ? 0.8 : on ? 0.35 : 0.6)));
+      if (Math.abs(vel - to) < 15) flick = false; if (!on && Math.abs(vel) < 0.4) vel = 0;
+      const step = owed * (1 - Math.exp(-dt / 0.12)); owed -= step;
+      ang = (ang + vel * dt + step) % 360; disc.style.transform = `rotate(${ang}deg)`;
     }
     crackle(S.Player.isPlaying() && choices.length > 0);
     requestAnimationFrame(frame);
@@ -334,10 +338,10 @@
     element: disc,
     settings: ls,
     fit,
-    spinSpeed: SPIN,
-    grab: () => { inHand = true; vel = 0; },
+    grab: () => { inHand = true; vel = owed = 0; },
     turn: by => { ang = (ang + by) % 360; disc.style.transform = `rotate(${ang}deg)`; },
-    letGo: speed => { inHand = false; vel = Math.max(-500, Math.min(500, speed)); },
+    letGo: speed => { inHand = false; vel = Math.max(-1100, Math.min(1100, speed)); flick = Math.abs(vel) > 150; },
+    push: by => { owed += by; },
     getState: () => { const c = choices[pick]; return {
       source: c ? (c.own ? "own" : "discogs") : "none", discogsUrl: discogsLink(c), note: c ? "" : note,
       canTryAnother: choices.length > 1, crackle: crackOn, hasToken: !!ls.get("token") }; },
