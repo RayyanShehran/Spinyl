@@ -14,6 +14,7 @@ spicetify apply
 ## Use it
 
 - Drag the tonearm across the record to move through the song. Lift it off to pause, and put it back to play.
+- Hold the record to stop it, turn it to move through the song (one turn is 4.5 seconds), and let go to play on.
 - Click the record to see it with its album cover, and click again to go back.
 - It shows the most owned colored pressing that has a good photo on Discogs. Black records are for when there is no such photo.
 

@@ -7,6 +7,8 @@
  *
  * engine = {
  *   element           the canvas that shows the record
+ *   grab(), turn(degrees), letGo(degrees per second)   the record in the user's hand
+ *   spinSpeed         degrees a second while playing
  *   fit(width)        the record is now this wide on the page
  *   settings          { get(key), set(key, text) }
  *   getState() -> { source: "discogs" | "own" | "none", discogsUrl, note,
@@ -64,6 +66,13 @@ function rvArmProgress(angle) {
  * onDrop(progress) runs when the arm is let go: 0..1 on the record, null beside it.
  * getLabel(progress) is the text shown next to the needle meanwhile.
  */
+/* The end of a drag also counts as a click on whatever is under the mouse. */
+function rvSwallowClick() {
+  const swallow = (e) => (e.stopPropagation(), e.preventDefault());
+  addEventListener("click", swallow, true);
+  setTimeout(() => removeEventListener("click", swallow, true));
+}
+
 function rvCreateTonearm({ onDrop, getLabel }) {
   const { pivot, arm, base, shadowPad: pad, armLength: L } = RV_GEO;
   const root = document.createElement("div");
@@ -172,10 +181,7 @@ function rvCreateTonearm({ onDrop, getLabel }) {
     drag = null;
     label.hidden = true;
     root.classList.remove("rv-held");
-    // Letting go also counts as a click on whatever is under the needle.
-    const swallow = (e) => (e.stopPropagation(), e.preventDefault());
-    addEventListener("click", swallow, true);
-    setTimeout(() => removeEventListener("click", swallow, true));
+    rvSwallowClick();
     const progress = onRecord(target);
     if (dropped && moved) {
       playing = progress !== null;
@@ -569,7 +575,8 @@ img[data-rv-cover] { opacity: 0 !important; }
 .rv-overlay.rv-smooth, .rv-smooth > :is(.rv-record, .rv-tonearm, .rv-sleeve) {
   transition: left .55s cubic-bezier(.3, 0, .1, 1), top .55s cubic-bezier(.3, 0, .1, 1), width .55s cubic-bezier(.3, 0, .1, 1), height .55s cubic-bezier(.3, 0, .1, 1), opacity .4s; }
 .rv-record, .rv-tonearm { position: absolute; top: 0; left: var(--rv-x); width: var(--rv-s); height: var(--rv-s); }
-.rv-record { isolation: isolate; border-radius: 50%; pointer-events: auto; cursor: pointer; }
+.rv-record { isolation: isolate; border-radius: 50%; pointer-events: auto; cursor: grab; touch-action: none; }
+.rv-turning .rv-record { cursor: grabbing; }
 .rv-record:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
 .rv-sleeve { position: absolute; left: var(--rv-side); top: 0; width: var(--rv-s) !important; height: var(--rv-s) !important; max-width: none; margin: 0; object-fit: cover; border-radius: 4px; opacity: 0;
   box-shadow: calc(var(--rv-s) * .012) calc(var(--rv-s) * .016) calc(var(--rv-s) * .06) rgb(0 0 0 / .55); }
@@ -721,6 +728,79 @@ function createRealVinylUI(engine) {
     place(true);
   };
   record.addEventListener("click", toggleBoth);
+
+  /* ---- the record in the hand: holding it stops it, turning it moves through the song ---- */
+  let scrub = null;
+  const scrubLabel = document.createElement("div");
+  scrubLabel.className = "rv-time";
+  scrubLabel.hidden = true;
+  overlay.append(scrubLabel);
+  const around = (e) => {
+    const r = record.getBoundingClientRect();
+    return (Math.atan2(e.clientY - r.top - r.height / 2, e.clientX - r.left - r.width / 2) * 180) / Math.PI;
+  };
+  const scrubTo = () => Math.min(Math.max(0, scrub.duration - 2000), Math.max(0, scrub.start + (scrub.turned / engine.spinSpeed) * 1000));
+  const showScrub = (e) => {
+    const box = overlay.getBoundingClientRect();
+    scrubLabel.hidden = false;
+    scrubLabel.textContent = clock(scrubTo());
+    scrubLabel.style.left = `${e.clientX - box.left}px`;
+    scrubLabel.style.top = `${e.clientY - box.top + 8}px`;
+    tick();
+  };
+  const hold = (e) => {
+    const player = Spicetify.Player;
+    clearTimeout(scrub.timer);
+    Object.assign(scrub, { on: true, start: player.getProgress(), duration: player.getDuration(), wasPlaying: player.isPlaying() });
+    held = null;
+    engine.grab();
+    overlay.classList.add("rv-turning");
+    if (scrub.wasPlaying) player.pause();
+    showScrub(e);
+  };
+  const endScrub = (keep) => {
+    if (!scrub) return;
+    const s = scrub;
+    clearTimeout(s.timer);
+    const to = s.on && scrubTo();
+    scrub = null;
+    if (!s.on) return;
+    rvSwallowClick();
+    scrubLabel.hidden = true;
+    overlay.classList.remove("rv-turning");
+    // A push at the end carries on for a moment, like a platter
+    engine.letGo(keep && performance.now() - s.last.t < 80 ? s.speed : 0);
+    const player = Spicetify.Player;
+    if (keep && Math.abs(to - s.start) > 150) player.seek(Math.round(to));
+    if (s.wasPlaying) {
+      held = { progress: (keep ? to : s.start) / s.duration, until: performance.now() + 1500 };
+      player.play();
+    }
+    tick();
+  };
+  record.addEventListener("pointerdown", (e) => {
+    if (e.button) return;
+    try { record.setPointerCapture(e.pointerId); } catch {}
+    scrub = { on: false, x: e.clientX, y: e.clientY, turned: 0, speed: 0, last: { a: around(e), t: performance.now() } };
+    scrub.timer = setTimeout(() => scrub && !scrub.on && hold(e), 220);
+  });
+  record.addEventListener("pointermove", (e) => {
+    if (!scrub) return;
+    if (!scrub.on && Math.hypot(e.clientX - scrub.x, e.clientY - scrub.y) < 5) return;
+    if (!scrub.on) hold(e);
+    const a = around(e);
+    const t = performance.now();
+    const by = ((a - scrub.last.a + 540) % 360) - 180;
+    scrub.speed = scrub.speed * 0.6 + (by / Math.max(4, t - scrub.last.t)) * 1000 * 0.4;
+    scrub.last = { a, t };
+    scrub.turned += by;
+    engine.turn(by);
+    showScrub(e);
+  });
+  record.addEventListener("pointerup", () => endScrub(true));
+  record.addEventListener("pointercancel", () => endScrub(false));
+  record.addEventListener("lostpointercapture", () => endScrub(false));
+
   sleeve.addEventListener("click", toggleBoth);
   record.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" && e.key !== " ") return;
@@ -1164,7 +1244,8 @@ function createRealVinylUI(engine) {
     let playing = player.isPlaying();
     let progress = player.data?.item && duration ? player.getProgress() / duration : null;
     backdrop.classList.toggle("rv-playing", playing);
-    if (held) {
+    if (scrub?.on) [progress, playing] = [scrubTo() / scrub.duration, true]; // the needle stays down
+    else if (held) {
       const arrived = held.progress === null ? !playing : playing && Math.abs(progress - held.progress) < 0.02;
       if (arrived || performance.now() > held.until) held = null;
       else [progress, playing] = [held.progress, held.progress !== null];
@@ -1185,7 +1266,7 @@ function createRealVinylUI(engine) {
     showSetup();
   }
 
-  Spicetify.Player.addEventListener("songchange", () => { held = null; tick(); queueSync(); });
+  Spicetify.Player.addEventListener("songchange", () => { if (scrub?.on) endScrub(false); held = null; tick(); queueSync(); });
   Spicetify.Player.addEventListener("onplaypause", tick);
   Spicetify.Player.addEventListener("onprogress", tick);
   watcher.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["src", "aria-hidden", "inert"] });

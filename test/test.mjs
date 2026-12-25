@@ -63,6 +63,7 @@ for(const k of[1,2,3]){await S(`song(${k})`);await wait(1800);const r=await S(()
 await S(()=>song(1));await wait(800);{const n=api.length;await S(()=>{const now=Date.now.bind(Date);Date.now=()=>now()+6*3600e3+1e3});await wait(700);ok('photos older than six hours are fetched again, same album still playing',api.length>n);await wait(2500)}
 }else{
 // moving the arm by hand
+const spinNow=()=>S(()=>document.querySelector('.rv-disc').style.transform);
 await S(()=>{song(1);setPlay(true);seek(.2)});await p.waitForSelector('.rv-overlay:not(.rv-empty)');await wait(3000);
 const at=a=>p.evaluate(a=>{const r=document.querySelector('.rv-tonearm').getBoundingClientRect(),t=a*Math.PI/180;return[r.left+r.width*(94-Math.sin(t)*60)/100,r.top+r.height*(7+Math.cos(t)*60)/100]},a);
 const armTo=async(a,shot)=>{const from=(await S(()=>__realVinyl.ui.tonearm.getPose())).angle;await p.mouse.move(...await at(from));await p.mouse.down();await p.mouse.move(...await at((from+a)/2),{steps:4});await p.mouse.move(...await at(a),{steps:4});await wait(250);const label=await S(()=>document.querySelector('.rv-time').textContent);if(shot)await p.screenshot({path:'screenshots/'+shot});const held=(await S(()=>__realVinyl.ui.tonearm.getPose())).lift;await p.mouse.up();return{label,held}};
@@ -70,6 +71,15 @@ let d=await armTo(24,'dragging.png');await wait(120);const sk=await S(()=>seeks.
 let ns=await S(()=>seeks.length);d=await armTo(-5);await wait(300);ok('arm lifted off: song pauses',d.label=='Pause'&&!(await S(()=>Spicetify.Player.isPlaying()))&&await S(()=>seeks.length)==ns);await wait(2500);
 d=await armTo(18);await wait(300);ok('arm put back on: song plays from there',await S(()=>Spicetify.Player.isPlaying())&&await S(()=>seeks.length)==ns+1);await wait(2200);
 await p.mouse.move(...await at((await S(()=>__realVinyl.ui.tonearm.getPose())).angle));await p.mouse.down();await p.mouse.up();await wait(300);ok('a click on the arm changes nothing',await S(()=>seeks.length)==ns+1&&await S(()=>Spicetify.Player.isPlaying()));
+// turning the record by hand
+{const r=await p.locator('.rv-record').boundingBox(),cx=r.x+r.width/2,cy=r.y+r.height/2,R=r.width*.36,pt=d=>[cx+R*Math.cos(d*Math.PI/180),cy+R*Math.sin(d*Math.PI/180)];
+const turn=async(from,to)=>{await p.mouse.move(...pt(from));await p.mouse.down();await wait(300);const step=from<to?10:-10;for(let d=from;d!=to;d+=step)await p.mouse.move(...pt(d+step))};
+await S(()=>{setPlay(true);seek(.3)});await wait(1500);let n=await S(()=>seeks.length);
+await turn(100,260);await wait(150);const h=await S(()=>[Spicetify.Player.isPlaying(),__realVinyl.ui.tonearm.getPose().target,document.querySelector('.rv-turning .rv-time:not([hidden])')?.textContent]);const still=await spinNow();await wait(200);ok('holding the record stops it and the music, needle stays down',!h[0]&&h[1]>0&&still==await spinNow());await p.screenshot({path:'screenshots/turning.png'});
+await p.mouse.up();await wait(300);let q=await S(()=>seeks.at(-1));ok(`turned forward by 160 degrees: 2 seconds on (${h[2]}), plays on`,Math.abs(q-62000)<150&&/^1:0[12]$/.test(h[2])&&await S(()=>Spicetify.Player.isPlaying())&&await S(()=>seeks.length)==n+1);
+await wait(900);const base=await S(()=>Spicetify.Player.getProgress());await turn(260,100);await p.mouse.up();await wait(300);q=await S(()=>seeks.at(-1));ok('turned back: 2 seconds back',Math.abs(base-2000-q)<150);
+n=await S(()=>seeks.length);await p.mouse.move(...pt(100));await p.mouse.down();await wait(350);const off=await S(()=>Spicetify.Player.isPlaying());await p.mouse.up();await wait(300);ok('only held: plays on from the same place',!off&&await S(()=>Spicetify.Player.isPlaying())&&await S(()=>seeks.length)==n&&!(await S(()=>document.querySelector('.rv-both'))));
+await S(()=>setPlay(false));await wait(300);await turn(100,200);await p.mouse.up();await wait(300);ok('turned while paused: moves, stays paused',await S(()=>seeks.length)==n+1&&!(await S(()=>Spicetify.Player.isPlaying())));await S(()=>setPlay(true));await wait(2500)}
 // record and cover together
 ok('using the arm did not click the record or the link',await S(()=>!document.querySelector('.rv-both')&&!location.href.endsWith('#')));
 const clickDisc=async()=>{const r=await p.locator('.rv-record').boundingBox();await p.mouse.click(r.x+r.width*.45,r.y+r.height*.8);await wait(900)};

@@ -305,10 +305,11 @@
 
   // ---------- motion ----------
   const SPIN = 80; // degrees a second. A real record does 200, which looks hectic at this size
+  let inHand = false; // held by the mouse
   let ang = 0, vel = 0, last = performance.now();
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
-    if (ui.isShown()) {
+    if (ui.isShown() && !inHand) {
       const on = S.Player.isPlaying(); vel += ((on ? SPIN : 0) - vel) * (1 - Math.exp(-dt / (on ? 0.35 : 0.6))); if (!on && vel < 0.4) vel = 0;
       ang = (ang + vel * dt) % 360; disc.style.transform = `rotate(${ang}deg)`;
     }
@@ -333,6 +334,10 @@
     element: disc,
     settings: ls,
     fit,
+    spinSpeed: SPIN,
+    grab: () => { inHand = true; vel = 0; },
+    turn: by => { ang = (ang + by) % 360; disc.style.transform = `rotate(${ang}deg)`; },
+    letGo: speed => { inHand = false; vel = Math.max(-500, Math.min(500, speed)); },
     getState: () => { const c = choices[pick]; return {
       source: c ? (c.own ? "own" : "discogs") : "none", discogsUrl: discogsLink(c), note: c ? "" : note,
       canTryAnother: choices.length > 1, crackle: crackOn, hasToken: !!ls.get("token") }; },
