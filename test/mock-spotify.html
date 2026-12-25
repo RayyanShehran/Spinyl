@@ -13,6 +13,10 @@ h2{margin:16px 0 0;font-size:24px}.sub{color:#b3b3b3}.sec{margin-top:20px;border
 .fsc{width:min(62vh,42vw);border-radius:8px;overflow:hidden;box-shadow:0 8px 40px #0008}.fs.nolyr{grid-template-columns:auto;justify-content:center}.fs.nolyr .ly{display:none}
 .ly{font-weight:700;font-size:34px;line-height:1.5}.ly p{margin:0;opacity:.45}.ly p.a{opacity:1}
 .fb{position:absolute;left:80px;right:80px;bottom:36px;font-weight:700}.fb .prog{margin-top:12px}
+.f2{position:fixed;inset:0;background:#000;z-index:50;padding:8px 8px 78px}.f2 .pane{position:relative;height:100%;overflow:hidden;background:linear-gradient(#28587d,#1c4c70 45%,#0a3c60 88%,#0b2a40);padding:22px}
+.f2 .tabs{position:absolute;right:22px;top:20px;color:#9cc6e6;letter-spacing:14px}.f2 .c9x{width:58vh;margin:14vh auto 0;border-radius:12px;overflow:hidden;box-shadow:0 16px 48px #0006}.f2 .c9x img{display:block;width:100%;aspect-ratio:1}
+.f2 h3{margin:4vh 0 14px 11%;font-size:20px}.f2 .vids{display:flex;gap:14px;margin-left:11%}.f2 .vids img{width:240px;height:135px;object-fit:cover;border-radius:6px;flex:none}
+.f2 .bar{position:absolute;left:0;right:0;bottom:0;height:78px}
 </style><div class=top><main id=main-view><h2>Playlist</h2><p class=sub>Mock Spotify window</p></main><aside id=Desktop_PanelContainer_Id></aside></div>
 <div class=bar><div><img class=art><b class=t></b></div><div><div class=play></div><div class=prog></div></div><div></div></div><div id=fsroot></div>
 <script>
@@ -26,6 +30,8 @@ function panel(kind='new'){const a=document.querySelector('aside');a.className=k
  const im=`<img src="${U(n)}">`;const c=kind=='old'?`<div class="card main-nowPlayingView-coverArtContainer"><div class=main-nowPlayingView-coverArt>${im}</div></div>`:`<div class=card><div data-testid=cover-art-slot><a href="#">${im}</a></div></div>`;
  a.innerHTML=`<div data-npv-root><div class=hd>Playlist</div><div class=col>${c}<h2>${T[n]}</h2><div class=sub>${n==1?'The Strokes':'The Demo Band'}</div><div class=sec><b>Lyrics</b><p>Lyrics stay where Spotify puts them</p></div><div class=sec><b>Next in queue</b><p><img src="${U(n)}" width=48> up next</p></div></div></div>`;
  document.querySelector('.bar img').src=U(n);document.querySelector('.bar b').textContent=T[n]}
+// Full screen as in Spotify 1.3, under class names nobody knows
+function full2(on){fsroot.innerHTML=on?`<div class=f2><div class=pane><b>Playlist</b><div class=tabs>◉ ▷ ♪ ⋯</div><div class=q1><div class=c9x><img src="${U(n)}"></div></div><h3>Related music videos</h3><div class=vids>${[2,3,1,2,3].map(k=>`<img src="${U(k)}">`).join('')}</div></div><div class=bar><div><img src="${U(n)}"><b>${T[n]}</b></div><div><div class=play></div><div class=prog></div></div><div></div></div></div>`:''}
 function full(mode){fsroot.innerHTML=mode?`<div class="fs on ${mode=='nolyr'?'nolyr':''}"><div class=over-cinema-scroll><div class=fsc><img src="${U(n)}"></div></div><div class=ly><p>First line of the song</p><p class=a>The line being sung now</p><p>The line that follows it</p><p>And one more after that</p></div><div class=fb>${T[n]}<div class=prog></div></div></div>`:''}
 function song(k,kind){n=k;panel(kind);fire('songchange')}
 function setPlay(p){playing=p;fire('onplaypause')}function seek(p){prog=p*200000;fire('onprogress')}

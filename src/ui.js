@@ -22,13 +22,14 @@ const RV_SPRITES = {
 };
 
 /* ------------------------------------------------------------------ layout
- * Everything is a percentage of the cover square. The record nearly fills it;
- * the arm's pivot sits in the empty top right corner.
+ * Everything is a percentage of the cover square. The record is centered in it
+ * and as wide as it is; the arm's pivot sits in the empty top right corner.
  */
 const RV_GEO = {
-  record: { x: 47, y: 53, r: 46 },
-  pivot: { x: 92, y: 8 },
+  record: { x: 50, y: 50, r: 50 },
+  pivot: { x: 94, y: 7 },
   armLength: 66,
+  restAngle: -5, // clear of the record's edge
   grooveOuter: 0.965, // share of the record's radius
   grooveInner: 0.42,
   // Sprite boxes relative to the pivot: left, top, width, height.
@@ -79,9 +80,9 @@ function rvCreateTonearm() {
   const LIFT_HEIGHT = 2.2;
   const LIGHT = [0.62, 0.78];
 
-  let angle = 0;
+  let angle = RV_GEO.restAngle;
   let lift = 1;
-  let target = 0;
+  let target = angle;
   let playing = false;
   let frame = 0;
   let last = 0;
@@ -135,7 +136,7 @@ function rvCreateTonearm() {
     },
     /* progress 0..1; the arm waits on its rest while paused */
     update(progress, isPlaying) {
-      const nextTarget = isPlaying && progress !== null ? rvArmAngle(progress) : 0;
+      const nextTarget = isPlaying && progress !== null ? rvArmAngle(progress) : RV_GEO.restAngle;
       if (nextTarget === target && isPlaying === playing) return;
       target = nextTarget;
       playing = isPlaying && progress !== null;
@@ -231,7 +232,7 @@ function rvColorsFromImage(url) {
  * Now Playing panel, showing the playing track's artwork.
  */
 const RV_SURFACES = [
-  // Full screen, with or without lyrics. Newer builds only keep the inner class.
+  // Full screen, with or without lyrics. Newer builds only keep the inner class, if that.
   { name: "fullscreen", find: () => document.querySelector(".Root__cinema-view") || document.querySelector(".over-cinema-scroll")?.parentElement },
   {
     name: "panel",
@@ -258,18 +259,33 @@ function rvCurrentTrack() {
   return { uri: item.uri, urls, artIds: new Set(urls.map(rvArtId).filter(Boolean)) };
 }
 
+function rvIsCover(img, track, min) {
+  if (img.closest('.rv-overlay, [inert], [hidden], [aria-hidden="true"]')) return false;
+  const id = rvArtId(img.currentSrc || img.src);
+  if (!(id ? track.artIds.has(id) : track.urls.includes(img.src) || img.closest(RV_COVER_MARKERS))) return false;
+  const { width: w, height: h } = img.getBoundingClientRect();
+  return w >= min && Math.abs(w / h - 1) < 0.06;
+}
+
 function rvFindCover(track) {
-  for (const surface of RV_SURFACES) {
-    const root = surface.find();
-    if (!root || root.closest('[inert], [hidden], [aria-hidden="true"]')) continue;
-    for (const img of root.querySelectorAll("img")) {
-      if (img.closest(".rv-overlay")) continue;
-      const id = rvArtId(img.currentSrc || img.src);
-      const isCover = id ? track.artIds.has(id) : track.urls.includes(img.src) || !!img.closest(RV_COVER_MARKERS);
-      if (!isCover) continue;
-      const { width: w, height: h } = img.getBoundingClientRect();
-      if (w >= RV_MIN_COVER && Math.abs(w / h - 1) < 0.06) return { surface: surface.name, root, img };
-    }
+  const [fullscreen, panel] = RV_SURFACES.map((s) => s.find());
+  const inside = (root, surface) => {
+    const img = root && [...root.querySelectorAll("img")].find((i) => rvIsCover(i, track, RV_MIN_COVER));
+    return img ? { surface, root, img } : null;
+  };
+  return inside(fullscreen, "fullscreen") || rvFindBigCover(track, panel) || inside(panel, "panel");
+}
+
+/* Full screen again, for builds that rename even the classes above: nothing but
+ * full screen shows the playing cover this large outside the main page. */
+function rvFindBigCover(track, panel) {
+  const min = Math.max(240, innerHeight * 0.35);
+  for (const img of document.images) {
+    if (panel?.contains(img) || img.closest('#main-view, .Root__main-view, [role="dialog"], [aria-modal="true"]')) continue;
+    if (!rvIsCover(img, track, min)) continue;
+    let root = img.parentElement;
+    while (root.parentElement !== document.body && root.offsetWidth < innerWidth * 0.8) root = root.parentElement;
+    return { surface: "fullscreen", root, img };
   }
   return null;
 }
@@ -285,8 +301,7 @@ img[data-rv-cover] { opacity: 0 !important; }
 [data-rv-frame]::before, [data-rv-frame]::after { display: none !important; }
 
 .rv-overlay { position: absolute; z-index: 1; pointer-events: none; container-type: size; }
-.rv-record { position: absolute; left: 1%; top: 7%; width: 92%; height: 92%; }
-.rv-no-arm .rv-record { inset: 1%; width: 98%; height: 98%; }
+.rv-record { position: absolute; inset: 0; }
 .rv-tonearm[hidden] { display: none; }
 /* Its inner line keeps a black record visible on Spotify's dark panel. */
 .rv-record::before { content: ""; position: absolute; inset: 0; border-radius: 50%;
@@ -309,7 +324,7 @@ img[data-rv-cover] { opacity: 0 !important; }
 .rv-more { position: absolute; left: 0; top: 0; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%;
   display: grid; place-items: center; background: rgb(0 0 0 / .55); color: #fff; cursor: pointer;
   pointer-events: auto; opacity: 0; transition: opacity .15s; }
-[data-rv-host]:hover .rv-more, .rv-more:focus-visible, .rv-more[aria-expanded="true"] { opacity: 1; }
+[data-rv-host]:hover .rv-overlay:not(.rv-idle) .rv-more, .rv-more:focus-visible, .rv-more[aria-expanded="true"] { opacity: 1; }
 .rv-more:hover { background: rgb(0 0 0 / .8); }
 
 .rv-menu { position: fixed; z-index: 10000; width: 248px; padding: 4px; border-radius: 4px; box-sizing: border-box;
@@ -365,11 +380,7 @@ function createRealVinylUI(engine) {
   record.className = "rv-record";
   record.append(engine.element);
   const tonearm = rvCreateTonearm();
-  const applyArm = () => {
-    tonearm.setFinish(armLook);
-    overlay.classList.toggle("rv-no-arm", armLook === "off");
-  };
-  applyArm();
+  tonearm.setFinish(armLook);
   const credit = document.createElement("a");
   credit.className = "rv-credit";
   credit.target = "_blank";
@@ -399,6 +410,14 @@ function createRealVinylUI(engine) {
     if (file) engine.useOwnPhoto(file);
     filePicker.value = "";
   });
+
+  // Spotify's full screen clears its controls when the mouse rests, so the button goes too.
+  let idleTimer = 0;
+  document.addEventListener("mousemove", () => {
+    overlay.classList.remove("rv-idle");
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => overlay.classList.add("rv-idle"), 2500);
+  }, { passive: true, capture: true });
 
   // A photo can also be dropped on the record, or pasted while the menu is open.
   const overCover = (e) => mounted && mounted.host.contains(e.target) && [...(e.dataTransfer?.types || [])].includes("Files");
@@ -573,7 +592,7 @@ function createRealVinylUI(engine) {
     item("Tonearm", () => {
       armLook = ARM_LOOKS[(ARM_LOOKS.indexOf(armLook) + 1) % ARM_LOOKS.length];
       store.set("arm", armLook);
-      applyArm();
+      tonearm.setFinish(armLook);
     }, { value: () => armLook[0].toUpperCase() + armLook.slice(1) });
     item("Album color background", (on) => {
       tintOn = on;
