@@ -15,25 +15,25 @@
  * }
  */
 const RV_SPRITES = {
-  arm: "@@arm.webp@@",
+  silver: { arm: "@@arm-silver.webp@@", base: "@@base-silver.webp@@" },
+  black: { arm: "@@arm-black.webp@@", base: "@@base-black.webp@@" },
   armShadow: "@@arm-shadow.webp@@",
-  base: "@@base.webp@@",
   baseShadow: "@@base-shadow.webp@@",
 };
 
 /* ------------------------------------------------------------------ layout
- * Everything is a percentage of the cover square. The proportions follow a
- * real deck: 215 mm from pivot to spindle, 230 mm of arm, a 150 mm record.
+ * Everything is a percentage of the cover square. The record nearly fills it;
+ * the arm's pivot sits in the empty top right corner.
  */
 const RV_GEO = {
-  record: { x: 43, y: 57, r: 42 },
-  pivot: { x: 87, y: 17 },
-  armLength: 63.6,
+  record: { x: 47, y: 53, r: 46 },
+  pivot: { x: 92, y: 8 },
+  armLength: 66,
   grooveOuter: 0.965, // share of the record's radius
   grooveInner: 0.42,
   // Sprite boxes relative to the pivot: left, top, width, height.
-  arm: [-10, -16, 24, 82],
-  base: [-12, -12, 24, 45],
+  arm: [-7, -10, 16, 79],
+  base: [-8, -8, 16, 16],
   shadowPad: 4, // blank edge around the shadow sprites
 };
 
@@ -68,15 +68,15 @@ function rvCreateTonearm() {
     return img;
   };
   const baseShadow = layer(RV_SPRITES.baseShadow, base, pad);
-  baseShadow.style.transform = "translate(3%, 2.4%)";
+  baseShadow.style.transform = "translate(3%, 3.6%)";
   baseShadow.style.opacity = 0.5;
-  layer(RV_SPRITES.base, base);
+  const foot = layer(RV_SPRITES.silver.base, base);
   const shadow = layer(RV_SPRITES.armShadow, arm, pad);
-  const metal = layer(RV_SPRITES.arm, arm);
+  const metal = layer(RV_SPRITES.silver.arm, arm);
 
   // Heights above the record, in % of the square; the light comes from the upper left.
-  const PIVOT_HEIGHT = 3.4;
-  const LIFT_HEIGHT = 2.6;
+  const PIVOT_HEIGHT = 2.6;
+  const LIFT_HEIGHT = 2.2;
   const LIGHT = [0.62, 0.78];
 
   let angle = 0;
@@ -126,6 +126,13 @@ function rvCreateTonearm() {
   draw();
   return {
     element: root,
+    /* "silver", "black" or "off" */
+    setFinish(finish) {
+      root.hidden = finish === "off";
+      if (root.hidden) return;
+      foot.src = RV_SPRITES[finish].base;
+      metal.src = RV_SPRITES[finish].arm;
+    },
     /* progress 0..1; the arm waits on its rest while paused */
     update(progress, isPlaying) {
       const nextTarget = isPlaying && progress !== null ? rvArmAngle(progress) : 0;
@@ -278,14 +285,18 @@ img[data-rv-cover] { opacity: 0 !important; }
 [data-rv-frame]::before, [data-rv-frame]::after { display: none !important; }
 
 .rv-overlay { position: absolute; z-index: 1; pointer-events: none; container-type: size; }
-.rv-record { position: absolute; left: 1%; top: 15%; width: 84%; height: 84%; }
+.rv-record { position: absolute; left: 1%; top: 7%; width: 92%; height: 92%; }
+.rv-no-arm .rv-record { inset: 1%; width: 98%; height: 98%; }
+.rv-tonearm[hidden] { display: none; }
+/* Its inner line keeps a black record visible on Spotify's dark panel. */
 .rv-record::before { content: ""; position: absolute; inset: 0; border-radius: 50%;
-  box-shadow: 1.2cqw 1.6cqw 4cqw rgb(0 0 0 / .5); }
+  z-index: 1; box-shadow: 1.2cqw 1.6cqw 4cqw rgb(0 0 0 / .5), inset 0 0 0 1px rgb(255 255 255 / .14); }
 .rv-disc { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50%; will-change: transform; }
 /* Light from the upper left, as on the tonearm. It stays still while the record turns. */
 .rv-record::after { content: ""; position: absolute; inset: 0; border-radius: 50%; mix-blend-mode: screen;
   background: conic-gradient(from -45deg, rgb(255 250 242 / .20), transparent 9%, transparent 41%, rgb(235 242 255 / .11) 50%, transparent 59%, transparent 91%, rgb(255 250 242 / .20));
   mask: radial-gradient(closest-side, transparent 35%, #000 38%); }
+.rv-tonearm + .rv-credit { text-shadow: 0 0 4px rgb(0 0 0 / .8); }
 .rv-host-drop .rv-record { outline: 2px dashed #fff; outline-offset: 2px; border-radius: 50%; }
 .rv-tonearm, .rv-tonearm img { position: absolute; }
 .rv-tonearm { inset: 0; }
@@ -309,6 +320,7 @@ img[data-rv-cover] { opacity: 0 !important; }
 .rv-menu button:hover:not(:disabled), .rv-menu button:focus-visible { background: rgb(255 255 255 / .1); outline: none; }
 .rv-menu button:disabled { opacity: .4; cursor: default; }
 .rv-menu hr { height: 1px; margin: 0; border: 0; background: rgb(255 255 255 / .1); }
+.rv-menu button span { color: #b3b3b3; }
 .rv-menu svg { flex: none; color: #1ed760; }
 .rv-menu p { margin: 0; padding: 8px 12px; color: #b3b3b3; font-size: 13px; line-height: 18px; }
 .rv-menu form p { padding: 0 0 10px; }
@@ -322,7 +334,7 @@ img[data-rv-cover] { opacity: 0 !important; }
 .rv-menu form button { justify-content: center; margin-top: 10px; padding: 6px 12px; border-radius: 999px; background: #fff; color: #000; font-weight: 700; }
 .rv-menu form button:hover:not(:disabled), .rv-menu form button:focus-visible { background: #f0f0f0; outline: 2px solid #fff; outline-offset: 2px; }
 
-/* Album colors behind Spotify's own full screen and panel */
+/* Optional: album colors behind Spotify's own full screen and panel */
 [data-rv-tint] { transition: --rv-c1 1.2s ease, --rv-c2 1.2s ease;
   background: radial-gradient(120% 80% at 20% 0%, var(--rv-c1), transparent 75%), linear-gradient(var(--rv-c1), var(--rv-c2)) !important; }
 [data-rv-tint] :is([data-npv-root], .main-nowPlayingView-panel, .main-nowPlayingView-content, .over-cinema-scroll) { background-color: transparent !important; }
@@ -335,7 +347,9 @@ img[data-rv-cover] { opacity: 0 !important; }
 function createRealVinylUI(engine) {
   const TINT_KEY = "tint";
   const store = engine.settings;
-  let tintOn = store.get(TINT_KEY) !== "off";
+  let tintOn = store.get(TINT_KEY) === "on";
+  const ARM_LOOKS = ["silver", "black", "off"];
+  let armLook = ARM_LOOKS.includes(store.get("arm")) ? store.get("arm") : "silver";
   let mounted = null; // { surface, root, img, host, frames }
   let colorsFor = null;
   let menu = null;
@@ -351,6 +365,11 @@ function createRealVinylUI(engine) {
   record.className = "rv-record";
   record.append(engine.element);
   const tonearm = rvCreateTonearm();
+  const applyArm = () => {
+    tonearm.setFinish(armLook);
+    overlay.classList.toggle("rv-no-arm", armLook === "off");
+  };
+  applyArm();
   const credit = document.createElement("a");
   credit.className = "rv-credit";
   credit.target = "_blank";
@@ -516,7 +535,7 @@ function createRealVinylUI(engine) {
     menu.className = "rv-menu";
     menu.setAttribute("role", "menu");
     menu.setAttribute("aria-label", "Real Vinyl");
-    const item = (label, run, { checked, disabled, keepOpen } = {}) => {
+    const item = (label, run, { checked, disabled, keepOpen, value } = {}) => {
       const b = document.createElement("button");
       b.type = "button";
       b.textContent = label;
@@ -528,10 +547,13 @@ function createRealVinylUI(engine) {
         if (on) b.insertAdjacentHTML("beforeend", '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2.5 8.5l3.5 3.5 7.5-8"/></svg>');
       };
       if (checked !== undefined) mark(checked);
+      const shown = value && b.appendChild(document.createElement("span"));
+      if (shown) shown.textContent = value();
       b.addEventListener("click", () => {
         if (checked !== undefined) mark((checked = !checked));
         run(checked);
-        if (checked === undefined && !keepOpen) closeMenu(true);
+        if (shown) shown.textContent = value();
+        else if (checked === undefined && !keepOpen) closeMenu(true);
       });
       menu.append(b);
     };
@@ -548,6 +570,11 @@ function createRealVinylUI(engine) {
     item("Try another photo", () => engine.tryAnotherPhoto(), { disabled: !state.canTryAnother });
     line();
     item("Vinyl crackle", (on) => engine.setCrackle(on), { checked: !!state.crackle });
+    item("Tonearm", () => {
+      armLook = ARM_LOOKS[(ARM_LOOKS.indexOf(armLook) + 1) % ARM_LOOKS.length];
+      store.set("arm", armLook);
+      applyArm();
+    }, { value: () => armLook[0].toUpperCase() + armLook.slice(1) });
     item("Album color background", (on) => {
       tintOn = on;
       store.set(TINT_KEY, on ? "on" : "off");

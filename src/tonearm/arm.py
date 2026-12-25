@@ -2,8 +2,8 @@
 # Pivot at the origin, stylus tip at (0, -L). Orthographic view from above.
 import bpy, math, sys
 from mathutils import Vector, Matrix
-PX = int(sys.argv[1]); SAMPLES = int(sys.argv[2]); OUT = sys.argv[3]
-L = 6.36; OFF = math.radians(22)
+PX = int(sys.argv[1]); SAMPLES = int(sys.argv[2]); OUT = sys.argv[3]; FINISH = sys.argv[4]
+L = 6.6; OFF = math.radians(22)
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 sc = bpy.context.scene
@@ -39,12 +39,13 @@ def mat(name, col, metal=1.0, rough=.2, aniso=0, bump=None, coat=0, emit=None):
     return m
 
 chrome = mat('chrome', (.86,.87,.89), rough=.09)
-satin  = mat('satin', (.74,.75,.77), rough=.26)
-turned = mat('turned', (.70,.71,.73), rough=.24, bump=('ring', 42, .35))
+satin  = mat('satin', (.60,.61,.63), rough=.22)
+turned = mat('turned', (.50,.51,.53), rough=.22, bump=('ring', 60, .22))
 brushed= mat('brushed', (.62,.63,.65), rough=.25, bump=('line', 190, .10))
 plate  = mat('plate', (.17,.172,.18), rough=.30, bump=('line', 150, .12))
 black  = mat('black', (.022,.022,.025), metal=.6, rough=.32)
 blackt = mat('blackturned', (.03,.03,.034), metal=.8, rough=.3, bump=('ring', 40, .3))
+blacks = mat('blacksatin', (.035,.035,.038), metal=.7, rough=.24)
 plastic= mat('plastic', (.018,.018,.02), metal=0, rough=.28, coat=.4)
 red    = mat('red', (.45,.012,.012), metal=0, rough=.25, coat=.6)
 white  = mat('white', (.85,.85,.85), metal=0, rough=.5)
@@ -109,90 +110,47 @@ def screw(x, y, z, r, coll, M=Matrix(), rot=.5, m=None):
     a = M.to_euler().z + rot
     box((r*1.45, r*.26, .012), (p.x, p.y, p.z+.031), black, coll, a, 0)
 
+# ---------------- finish ----------------
+if FINISH == 'silver': body, tubem, ring, weight, accent = turned, satin, chrome, turned, black
+else:                  body, tubem, ring, weight, accent = blackt, blacks, chrome, blackt, satin
+
 # ---------------- base (does not move) ----------------
-# armboard: a capsule plate that carries the pivot base and the arm rest
-R0, R1, D = .98, .36, 2.75; RX = .44   # RX: where the S tube crosses the rest
-al = math.acos((R0-R1)/D)
-pts = [(R0*math.cos(t), R0*math.sin(t)) for t in [(-math.pi/2+al) + i*(2*math.pi-2*al)/64 for i in range(65)]]
-pts += [(R1*math.cos(t), -D+R1*math.sin(t)) for t in [(-math.pi/2-al) + i*(2*al)/32 for i in range(33)]]
-o = prism(pts, -.02, .12, plate, base, bevel=.035); o.rotation_euler[2] = math.atan2(RX, D)
-cyl(.90, .16, (0,0,.17), blackt, base, bevel=.03)
-for i in range(60):
-    a = math.radians(i*6); big = i % 5 == 0; ln = .10 if big else .055
-    box((ln, .014, .004), (math.cos(a)*(.865-ln/2), math.sin(a)*(.865-ln/2), .252), white, base, a, 0)
-cyl(.72, .26, (0,0,.30), turned, base, bevel=.05)
-cyl(.60, .10, (0,0,.46), blackt, base, bevel=.02)
-cyl(.52, .20, (0,0,.52), turned, base, bevel=.03)
-# arm rest: post, cradle and two prongs
-cyl(.21, .08, (RX,-D,.15), turned, base, bevel=.02, verts=64)
-cyl(.10, .5, (RX,-D,.35), chrome, base, bevel=.02, verts=64)
-box((.56, .17, .09), (RX, -D, .60), black, base, 0, .035)
-for s in (-1, 1): cyl(.05, .34, (RX+s*.235, -D, .74), black, base, bevel=.02, verts=32)
+cyl(.62, .12, (0,0,.06), body, base, bevel=.045)
+cyl(.47, .10, (0,0,.17), accent, base, bevel=.02)
+cyl(.42, .22, (0,0,.26), body, base, bevel=.04)
 
 # ---------------- arm (turns about the origin) ----------------
-Z = .98
-cyl(.44, .34, (0,0,.84), satin, arm, bevel=.05)                 # bearing housing
-cyl(.36, .05, (0,0,1.03), blackt, arm, bevel=.015)
-cyl(.27, .16, (0,0,1.08), turned, arm, bevel=.03)
-cyl(.10, .06, (0,0,1.18), chrome, arm, bevel=.02, verts=6)
-for s in (-1, 1):                                               # horizontal bearing caps
-    cyl(.17, .18, (s*.50,0,.86), turned, arm, (s,0,0), .025, 64)
-    cyl(.085, .10, (s*.60,0,.86), gold, arm, (s,0,0), .015, 6)
-cyl(.215, .42, (0,-.55,Z-.12), turned, arm, (0,-1,0), .03)      # front collar
-cyl(.175, .22, (0,-.84,Z-.12), black, arm, (0,-1,0), .02)
-# counterweight
-cyl(.12, 1.25, (0,.85,Z-.12), chrome, arm, (0,1,0), .02)
-cyl(.40, .16, (0,.70,Z-.12), blackt, arm, (0,1,0), .02)
-for i in range(40):
-    a = math.radians(i*9); big = i % 5 == 0
-    o = box((.014, .11 if big else .065, .006), (math.sin(a)*.402, .70-(0 if big else .02), Z-.12+math.cos(a)*.402), white, arm, 0, 0)
-    o.rotation_euler = (0, a, 0)
-cyl(.455, .56, (0,1.08,Z-.12), satin, arm, (0,1,0), .05)
-for i in range(110):                                            # knurled grip
-    a = 2*math.pi*i/110
-    o = box((.013, .26, .013), (math.sin(a)*.457, 1.12, Z-.12+math.cos(a)*.457), satin, arm, 0, 0); o.rotation_euler = (0, a+math.pi/4, 0)
-cyl(.30, .05, (0,1.385,Z-.12), blackt, arm, (0,1,0), .02)
-cyl(.15, .10, (0,1.45,Z-.12), chrome, arm, (0,1,0), .02)
-
-# headshell frame: +y backwards along the shell, origin at the stylus tip
-H = Matrix.Translation((0,-L,0)) @ Matrix.Rotation(-OFF, 4, 'Z')
-ZH = .42
+H = Matrix.Translation((0,-L,0)) @ Matrix.Rotation(-OFF, 4, 'Z')   # +y runs back along the headshell from the stylus
 def hp(x, y, z): return H @ Vector((x, y, z))
-fwd = (H.to_3x3() @ Vector((0,1,0)))
-col = hp(0, 1.86, ZH)
-za = Z-.12
-p0 = Vector((0,-.9,za)); p1 = Vector((0,-1.5,za-.04))
-tube(None, .125, chrome, arm, bez=[(p0, p0, p0.lerp(p1,.4)), (p0.lerp(p1,.6), p1, p1+Vector((0,-1.45,-.12))),
-                                   (col+fwd*1.55+Vector((0,0,.12)), col, col)])
-cyl(.175, .30, hp(0,1.72,ZH), turned, arm, fwd, .03)            # locking collar
-for i in range(36):
-    a = 2*math.pi*i/36
-    o = box((.02,.18,.02), (0,0,0), satin, arm, 0, 0)
-    o.matrix_world = H @ Matrix.Translation((math.sin(a)*.176, 1.72, ZH+math.cos(a)*.176)) @ Matrix.Rotation(a+math.pi/4, 4, 'Y')
-cyl(.13, .14, hp(0,1.51,ZH), black, arm, fwd, .015)
-# plate, tapering to the collar, with two adjustment slots and lightening holes
-w = .27
-o = [(-w,.62),(-w+.05,.52),(w-.05,.52),(w,.62),(w,1.18),(.15,1.46),(-.15,1.46),(-w,1.18)]
-slots = [rrect(s*.165-.036, .66, s*.165+.036, 1.06, .035) for s in (-1,1)]
-holes = [circ(0,.74,.048), circ(0,.90,.048), circ(0,1.06,.048), circ(0,1.24,.058)]
-prism(o, ZH+.02, ZH+.12, brushed, arm, slots+holes, H, .022)
-for s in (-1,1): screw(s*.165, .84, ZH+.14, .068, arm, H, .6+s*.3, chrome)
-# finger lift on the outer side
-fl = [hp(*p) for p in ((.22,.98,ZH+.10),(.36,.97,ZH+.10),(.50,.93,ZH+.12),(.60,.85,ZH+.18),(.64,.74,ZH+.25))]
+back = H.to_3x3() @ Vector((0,1,0))
+Z, ZH = .72, .40
+cyl(.29, .40, (0,0,.58), body, arm, bevel=.05)                    # bearing housing
+cyl(.20, .05, (0,0,.80), ring, arm, bevel=.02)
+cyl(.15, .04, (0,0,.83), body, arm, bevel=.015)
+for s in (-1, 1): cyl(.085, .09, (s*.31,0,.62), ring, arm, (s,0,0), .02, 64)
+A = Vector((0,-.18,Z-.08)); C = hp(0,1.22,ZH+.02); d = (C-A).normalized()
+cyl(.155, .26, A+d*.20, body, arm, d, .03)                        # collar where the tube starts
+cyl(.112, (C-A).length-.2, (A+d*.2+C)/2, tubem, arm, d, .0, 128, .078)
+bpy.ops.mesh.primitive_uv_sphere_add(radius=.084, segments=64, ring_count=32, location=C); finish(bpy.context.object, tubem, arm, 0)  # elbow
+cyl(.07, .5, (0,.42,Z-.08), ring, arm, (0,1,0), .01)              # counterweight on its stub
+cyl(.265, .34, (0,.60,Z-.08), weight, arm, (0,1,0), .045)
+cyl(.268, .035, (0,.52,Z-.08), accent, arm, (0,1,0), .008)
+cyl(.10, .05, (0,.785,Z-.08), ring, arm, (0,1,0), .015)
+# headshell: one slim plate that grows out of the tube
+def smooth(a, b, n=14): return [(a[0]+(b[0]-a[0])*(3*t*t-2*t**3), a[1]+(b[1]-a[1])*t) for t in [k/n for k in range(n+1)]]
+right = smooth((.16,.74), (.066,1.27))
+o = [(-.16,.39),(-.148,.35),(-.115,.34),(.115,.34),(.148,.35),(.16,.39)] + right + [(-x,y) for x,y in reversed(right)]
+prism(o, ZH-.02, ZH+.07, tubem, arm, (), H, .02)
+for s in (-1,1): screw(s*.085, .62, ZH+.085, .046, arm, H, .5+s*.4, ring)
+fl = [hp(*p) for p in ((.15,.60,ZH+.03),(.23,.60,ZH+.03),(.31,.57,ZH+.05),(.36,.50,ZH+.09))]
 bz = []
 for i, p in enumerate(fl):
-    t = (fl[min(i+1,4)]-fl[max(i-1,0)])/6; bz.append((p-t, p, p+t))
-tube(None, .036, chrome, arm, bez=bz)
-# cartridge
-prism(rrect(-.225,.40,.225,1.16,.05), .16, ZH, plastic, arm, (), H, .03)
-prism([(-.215,.56),(-.215,.40),(-.10,.20),(.10,.20),(.215,.40),(.215,.56)], .14, .37, red, arm, (), H, .03)
-box((.012,.20,.006), hp(0,.42,.374), white, arm, -OFF, 0)
-for i,x in enumerate((-.105,-.035,.035,.105)):                   # lead wires to the shell
-    c = [(.75,.02,.02),(.85,.85,.85),(.03,.35,.08),(.03,.12,.6)][i]
-    tube([hp(x,1.12,.33), hp(x,1.24,.36), hp(x*.8,1.36,.40)], .016, mat('w%d'%i, c, 0, .4), arm)
-# cantilever and diamond
-tube([hp(0,.26,.22), hp(0,.02,.06)], .026, chrome, arm)
-cyl(.036, .07, hp(0,.0,.035), gold, arm, (0,0,-1), 0, 24, .008)
+    t = (fl[min(i+1,3)]-fl[max(i-1,0)])/6; bz.append((p-t, p, p+t))
+tube(None, .022, tubem, arm, bez=bz)
+# cartridge, cantilever and diamond
+prism([(-.155,.80),(-.155,.24),(-.10,.12),(.10,.12),(.155,.24),(.155,.80)], .13, ZH-.03, plastic, arm, (), H, .03)
+tube([hp(0,.17,.17), hp(0,.02,.05)], .017, ring, arm)
+cyl(.024, .06, hp(0,0,.03), ring, arm, (0,0,-1), 0, 24, .006)
 
 # ---------------- light: key from upper left, as on the record ----------------
 def area(loc, size, power, col=(1,1,1), target=(0,-2,0)):
@@ -201,7 +159,7 @@ def area(loc, size, power, col=(1,1,1), target=(0,-2,0)):
     o.rotation_euler = (Vector(target)-Vector(loc)).to_track_quat('-Z','Y').to_euler()
 area((-9,5,9), (4,14), 1500, (1,.975,.94))
 area((8,-3,7), (1.6,14), 330, (.86,.92,1))
-area((-1.5,-3,14), (1.1,16), 260)
+area((-1.5,-3,14), (1.1,16), 260 if FINISH == 'silver' else 700)
 w_ = bpy.data.worlds.new('w'); sc.world = w_; w_.use_nodes = True; nt = w_.node_tree
 bg = nt.nodes['Background']; tc = nt.nodes.new('ShaderNodeTexCoord'); sep = nt.nodes.new('ShaderNodeSeparateXYZ')
 r = nt.nodes.new('ShaderNodeValToRGB'); e = r.color_ramp.elements
@@ -229,7 +187,7 @@ def shoot(name, x0, x1, y0, y1, hide):
     sc.render.resolution_x = round((x1-x0)*PX); sc.render.resolution_y = round((y1-y0)*PX)
     sc.render.filepath = f'{OUT}/{name}.png'; bpy.ops.render.render(write_still=True)
 bpy.context.view_layer.update()
-turn_lights(18); bpy.context.view_layer.update()
-shoot('arm', -1.0, 1.4, -6.6, 1.6, base)
-turn_lights(-18); bpy.context.view_layer.update()
-shoot('base', -1.2, 1.2, -3.3, 1.2, arm)
+turn_lights(16); bpy.context.view_layer.update()
+shoot('arm-'+FINISH, -.7, .9, -6.9, 1.0, base)
+turn_lights(-16); bpy.context.view_layer.update()
+shoot('base-'+FINISH, -.8, .8, -.8, .8, arm)
