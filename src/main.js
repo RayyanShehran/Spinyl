@@ -43,7 +43,7 @@
   const save = (k, v) => store("readwrite", s => s.put(v, k));
   const drop = k => store("readwrite", s => s.delete(k));
   // Photos found by earlier versions, which let some wrong pictures through
-  store("readonly", s => s.getAllKeys()).then(keys => keys?.filter(k => /^(dg\d?|ca\d|pick\d?):/.test(k) && !/^(dg|ca|pick)6:/.test(k)).forEach(drop));
+  store("readonly", s => s.getAllKeys()).then(keys => keys?.filter(k => /^(dg\d?|ca\d|pick\d?):/.test(k) && !/^(dg|ca|pick)7:/.test(k)).forEach(drop));
 
   // ---------- finding the record in a photo ----------
   // A 12" record has an outer edge and a label about a third as wide, with the same centre.
@@ -204,44 +204,22 @@
       || (d.outer >= 0.84 && d.inner >= 0.9) // splatter: busy, but with a sharp edge and a sharp label
       || (picture && d.outer >= 0.97); // a picture disc has no label, so only where the release says it is one
   }
-  // The record as it is shown: larger than the one that was judged, with the dullness of the photo taken out and its edges brought back.
-  // The same change for all colors of a pixel, so red stays the same red. Limits keep a pale record pale.
+  // The record as it is shown: larger than the one that was judged, and otherwise left as the photo is.
+  // Stronger corrections (glare, local contrast, color, more sharpening) were tried and looked artificial, with halos and grain.
   function finish(img, d, px) {
     const size = FULL, c = cutDisc(img, d, size), x = c.getContext("2d"), im = x.getImageData(0, 0, size, size), o = im.data, luma = k => 0.3 * o[k] + 0.59 * o[k + 1] + 0.11 * o[k + 2];
-    // Glare is a soft layer of white: the darkest value around shows how much of it there is. What the whole record has in common stays.
-    const S = 45, cell = size / S, low = new Uint8ClampedArray(S * S * 4), all = [];
-    for (let b = 0; b < S; b++) for (let a = 0; a < S; a++) {
-      let m = 255; if (Math.hypot(a + 0.5 - S / 2, b + 0.5 - S / 2) > S / 2 - 1) { low[(b * S + a) * 4 + 3] = 0; continue; }
-      for (let j = b * cell | 0; j < (b + 1) * cell; j += 3) for (let i = a * cell | 0; i < (a + 1) * cell; i += 3) { const k = (j * size + i) * 4; m = Math.min(m, o[k], o[k + 1], o[k + 2]); }
-      const k = (b * S + a) * 4; low[k] = low[k + 1] = low[k + 2] = m; low[k + 3] = 255; all.push(m);
-    }
-    all.sort((a, b) => a - b); const base = all[all.length * 0.25 | 0];
-    const small = new OffscreenCanvas(S, S); small.getContext("2d").putImageData(new ImageData(low, S, S), 0, 0);
-    const haze = new OffscreenCanvas(size, size), h = haze.getContext("2d", { willReadFrequently: true }); h.imageSmoothingQuality = "high"; h.filter = `blur(${size / 22}px)`; h.drawImage(small, 0, 0, size, size);
-    const g = h.getImageData(0, 0, size, size).data, bars = new Uint32Array(256); let n = 0;
-    const at = q => { let t = 0; for (let v = 0; v < 256; v++) if ((t += bars[v]) >= n * q) return v; return 255; };
+    // The softness that enlarging adds, taken back a little
+    const soft = new OffscreenCanvas(size, size), y = soft.getContext("2d", { willReadFrequently: true }); y.filter = `blur(${Math.max(0.8, size / px * 0.8)}px)`; y.drawImage(c, 0, 0);
+    const b = y.getImageData(0, 0, size, size).data, bars = new Uint32Array(256); let n = 0;
     for (let k = 0; k < o.length; k += 4) if (o[k + 3]) { bars[luma(k) | 0]++; n++; }
-    const middle = Math.max(1, at(0.5)); bars.fill(0); n = 0;
+    // A flat photo gets slightly deeper blacks and lighter whites, the same for every pixel
+    const at = q => { let t = 0; for (let v = 0; v < 256; v++) if ((t += bars[v]) >= n * q) return v; return 255; };
+    const low = at(0.01), high = at(0.99), dark = Math.min(14, Math.max(0, low - 14) * 0.5), gain = Math.min(1.1, Math.max(1, 240 / Math.max(1, high - dark)));
     for (let k = 0; k < o.length; k += 4) if (o[k + 3]) {
-      const v = Math.min(40, Math.max(0, g[k] - base) * 0.6), f = 255 / (255 - v); for (let z = 0; z < 3; z++) o[k + z] = (o[k + z] - v) * f;
-      bars[luma(k) | 0]++; n++;
-    }
-    const dark = Math.min(40, Math.max(0, at(0.01) - 6)), gain = Math.min(1.3, Math.max(1, 246 / Math.max(1, at(0.99) - dark)));
-    // Deeper blacks must not make the whole record darker: what was in the middle keeps its brightness, or gains a little
-    const curveOf = y => { const t = Math.min(1, Math.max(0, y - dark) * gain / 255); return t + 0.35 * t * (1 - t) * (2 * t - 1); };
-    const mid = Math.max(0.02, curveOf(at(0.5))), lift = Math.min(1, Math.max(0.55, Math.log(Math.min(0.9, 1.06 * middle / 255)) / Math.log(Math.min(0.98, mid))));
-    for (let k = 0; k < o.length; k += 4) if (o[k + 3]) {
-      const y = luma(k), t = curveOf(y) ** lift;
-      const high = Math.max(1, o[k], o[k + 1], o[k + 2]), f = Math.min(t * 255 / Math.max(1, y), Math.max(1, 255 / high)), top = high * f, m = y * f; // stopping at 255 keeps gold from turning lemon yellow
-      for (let z = 0; z < 3; z++) { const v = o[k + z] * f; o[k + z] = m + (v - m) * (1 + 0.18 * Math.min(1, Math.max(0, (255 - top) / 40))); }
+      const e = b[k + 3] === 255 ? Math.max(-10, Math.min(10, 0.35 * (luma(k) - 0.3 * b[k] - 0.59 * b[k + 1] - 0.11 * b[k + 2]))) : 0;
+      for (let z = 0; z < 3; z++) o[k + z] = (o[k + z] + e - dark) * gain;
     }
     x.putImageData(im, 0, 0);
-    // Large shapes a little, then fine edges, more so where a small photo was enlarged
-    for (const [wide, much] of [[size / 45, 0.18], [Math.max(0.9, size / px * 0.95), 0.9]]) {
-      const soft = new OffscreenCanvas(size, size), y = soft.getContext("2d", { willReadFrequently: true }); y.filter = `blur(${wide}px)`; y.drawImage(c, 0, 0); const b = y.getImageData(0, 0, size, size).data;
-      for (let k = 0; k < o.length; k += 4) if (b[k + 3] === 255) { const e = Math.max(-40, Math.min(40, much * (luma(k) - 0.3 * b[k] - 0.59 * b[k + 1] - 0.11 * b[k + 2]))); for (let z = 0; z < 3; z++) o[k + z] += e; }
-      x.putImageData(im, 0, 0);
-    }
     const out = new OffscreenCanvas(size, size); out.getContext("2d").putImageData(im, 0, 0); return out;
   }
   // A quick look at a small preview, to know which photos are worth loading. Not strict: null only if it can't be a record.
@@ -266,7 +244,7 @@
     const fine = new OffscreenCanvas(size, size), y = fine.getContext("2d", { willReadFrequently: true }); y.filter = `blur(${1.5 * size / Math.min(px, size)}px)`; y.drawImage(c, 0, 0);
     const b = y.getImageData(0, 0, size, size).data; let detail = 0, burnt = 0; n = 0;
     for (let k = 0; k < o.length; k += 28) if (b[k + 3] === 255) { n++; detail += Math.abs(o[k + 1] - b[k + 1]); if (Math.min(o[k], o[k + 1], o[k + 2]) > 248) burnt++; }
-    const clear = Math.min(1, detail / n / 8) - Math.min(0.5, burnt / n);
+    const clear = 0.3 * Math.min(1, detail / n / 8) - Math.min(0.5, burnt / n);
     const out = finish(img, d, px);
     return { image: await out.convertToBlob({ type: "image/webp", quality: 0.94 }), score: d.score, clear, px, dark: !picture && dull };
   }
@@ -349,6 +327,8 @@
   // How long the steps of the last search took, for the problem report
   let started = 0, took = [];
   const step = name => { if (!took.some(t => t[0] === name)) took.push([name, Math.round(performance.now() - started) / 1000]); };
+  // The photos of a release are in order, the first side before the second. A later one has to be clearly better.
+  const FIRST_SIDE = 0.2;
   // The records among a release's photos. The previews are looked at first, so only one or two photos have to be loaded.
   async function photosOf(id, rank, wanted, only) {
     const rel = await discogs("/releases/" + id, {}), got = [], picture = isPicture(textOf(rel)); step("release");
@@ -356,15 +336,16 @@
     if (only === undefined) photos = (await Promise.all(photos.map(async m => {
       if (!m.uri150) return m;
       try { const o = await inspect(await download(m.uri150, 4000), rank, wanted, picture, null, true); return o && { ...m, score: o.score, near: o.near }; } catch { return m; }
-    }))).filter(Boolean).sort((a, b) => b.score - a.score).slice(0, 4);
+    }))).filter(Boolean).map((m, place) => ({ ...m, score: m.score - FIRST_SIDE * place })).sort((a, b) => b.score - a.score).slice(0, 4);
     step("previews checked");
     for (let i = 0; i < photos.length && wanted(); i += 2) {
       let enough; const good = new Promise(r => enough = r);
       await Promise.race([good, Promise.all(photos.slice(i, i + 2).map(async m => { try {
         const file = await download(m.uri); step("photo loaded"); const o = await inspect(file, rank, wanted, picture, m.near); if (!o) return; step("record found");
         got.push({ url: await asText(o.image), score: o.score + o.clear, px: o.px, dark: o.dark, rank, link: rel.uri, from: [id, m.n] });
-        if (!o.dark && o.px >= SHARP) setTimeout(enough, 500); // the other one may be sharper
+        if (!o.dark && o.px >= SHARP) m === photos[i] ? enough() : setTimeout(enough, 2500); // not whichever loads first, or the choice would change from day to day
       } catch {} }))]);
+      const lead = got.find(o => o.from[1] === photos[i].n && !o.dark && o.px >= SHARP); if (lead) lead.score += 2;
       if (got.some(o => !o.dark && o.px >= SHARP)) break;
     }
     return got;
@@ -404,6 +385,7 @@
   // ---------- Cover Art Archive ----------
   // Needs no token. MusicBrainz knows the pressings, the archive has their photos, often sharper than those on Discogs.
   // It doesn't say how popular a pressing is, so its photos rank after the Discogs ones that are as good.
+  const archived = async (o, rank, file, picture) => ({ url: await asText(o.image), score: o.score + o.clear, px: o.px, dark: o.dark, rank, archive: true, from: ["archive", file, picture] });
   async function searchArchive(song, alive, art, onPhoto) {
     const quote = t => `"${t.replace(/[\\"]/g, "\\$&")}"`, album = clean(song.album);
     const query = new URLSearchParams({ query: `release:${quote(album)} AND artist:${quote(song.artist)} AND format:*Vinyl`, fmt: "json", limit: 50 });
@@ -423,8 +405,8 @@
         const photos = (await a.json()).images.filter(m => m.types.includes("Medium") && !m.types.some(t => t === "Front" || t === "Back")).slice(0, 3);
         for (const m of photos) {
           if (!alive()) return;
-          const o = await inspect(await download(`${base}mbid-${r.id}-${m.id}_thumb1200.jpg`), 20 + i, alive, isPicture(r.disambiguation)); if (!o) continue;
-          onPhoto({ url: await asText(o.image), score: o.score + o.clear, px: o.px, dark: o.dark, rank: 20 + i, archive: true });
+          const file = `${base}mbid-${r.id}-${m.id}_thumb1200.jpg`, o = await inspect(await download(file), 20 + i, alive, isPicture(r.disambiguation)); if (!o) continue;
+          onPhoto(await archived(o, 20 + i, file, isPicture(r.disambiguation)));
           if (!o.dark && o.px > SHARP) return; // the other side looks the same
         }
       } catch {}
@@ -434,11 +416,15 @@
   // Discogs has no sharp photo in color, or nothing at all.
   const PATIENCE = 5000;
   async function search(song, alive, onFirst) {
-    // Six hours later the photo has to be fetched again, but not looked for again
-    const pick = ls.get("token") && await load("pick6:" + song.id);
-    if (pick) { const again = await photosOf(pick[0], 0, alive, pick[1]).catch(() => []); if (again.length) { onFirst(again); return again; } }
-    const list = await searchBoth(song, alive, onFirst);
-    if (list?.[0]?.from) save("pick6:" + song.id, list[0].from);
+    // Six hours later the photo has to be fetched again, but not looked for again: an album keeps its photo. One picked by hand comes first.
+    const pick = await load("mine:" + song.id) || ls.get("token") && await load("pick7:" + song.id);
+    if (pick?.[0] === "archive") { try { const o = await inspect(await download(pick[1]), 0, alive, pick[2]); if (o) { const again = [await archived(o, 0, ...pick.slice(1))]; onFirst(again); return again; } } catch {} }
+    else if (pick && ls.get("token")) {
+      const again = await photosOf(pick[0], 0, alive, pick[1]).catch(() => []);
+      if (again.length) { onFirst(again); const others = await photosOf(pick[0], 0, alive).catch(() => []); return [...again, ...others.filter(o => o.from[1] !== pick[1])]; }
+    }
+    const list = await searchBoth(song, alive, onFirst), top = list?.[0];
+    if (top && !top.archive && kind(top) === 0 && top.px >= SHARP) save("pick7:" + song.id, top.from);
     return list;
   }
   async function searchBoth(song, alive, onFirst) {
@@ -461,7 +447,7 @@
   }
   // One search per album, shared by the song that plays and the look ahead
   const searches = new Map();
-  const keptAs = id => (ls.get("token") ? "dg6:" : "ca6:") + id;
+  const keptAs = id => (ls.get("token") ? "dg7:" : "ca7:") + id;
   function lookUp(s) {
     let q = searches.get(s.id); if (q) return q;
     q = { stop: false }; searches.set(s.id, q);
@@ -516,7 +502,7 @@
     pick = 0;
     if (own) { choices = [{ url: own, own: true }]; return showChoice(); }
     const kept = await load(keptAs(s.id)); if (!alive()) return;
-    if (kept && Date.now() - kept.at < SIX_HOURS) { choices = kept.list; shownAt = kept.at; lookAhead(); return choices.length ? showChoice() : showNone(nothing()); }
+    if (kept && Date.now() - kept.at < SIX_HOURS) { choices = kept.list; shownAt = kept.at; pick = Math.min(kept.pick || 0, Math.max(0, choices.length - 1)); lookAhead(); return choices.length ? showChoice() : showNone(nothing()); }
     clear();
     if (kept) drop(keptAs(s.id));
     if (!ui.isShown()) { song = null; return; } // don't search while hidden
@@ -594,7 +580,9 @@
     onSwitch: on => { if (on) { run(); update(true); } else { job++; song = null; for (const q of searches.values()) q.stop = true; searches.clear(); } },
     useOwnPhoto: useOwn,
     removeOwnPhoto: async () => { await drop("own:" + song.id); update(true); },
-    tryAnotherPhoto: () => { pick = (pick + 1) % choices.length; showChoice(); },
+    tryAnotherPhoto: () => { pick = (pick + 1) % choices.length; showChoice();
+      const c = choices[pick]; if (!c?.from || !song) return;
+      save("mine:" + song.id, c.from); save(keptAs(song.id), { at: shownAt, list: choices, pick }); },
     setCrackle: on => { crackOn = on; ls.set("crackle", on ? "1" : "0"); if (on) startCrackle(); },
     setToken: t => { ls.set("token", t); update(true); },
   });
