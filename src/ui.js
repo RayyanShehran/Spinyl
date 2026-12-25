@@ -238,6 +238,42 @@ function rvCreateTonearm({ onDrop, getLabel }) {
  */
 const RV_MAX_LIGHT = 0.15; // relative luminance: white text keeps a contrast of 5 to 1
 
+/* The main colors of some pixels, strongest first, at least 50 degrees of hue apart. */
+function rvMainColors(data) {
+  const bins = Array.from({ length: 36 }, () => [0, 0, 0, 0]);
+  let total = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    const [r, g, b] = data.subarray(i, i + 3);
+    const spread = Math.max(r, g, b) - Math.min(r, g, b);
+    if (spread < 24) continue;
+    const w = spread ** 1.4;
+    const bin = bins[Math.floor(rvHue(r, g, b) / 10) % 36];
+    bin[0] += r * w; bin[1] += g * w; bin[2] += b * w; bin[3] += w;
+    total += w;
+  }
+  const near = (k) => [-2, -1, 0, 1, 2].map((d) => bins[(k + d + 36) % 36]);
+  const peaks = bins
+    .map((_, k) => {
+      const sum = near(k).reduce((a, b) => a.map((v, z) => v + b[z]), [0, 0, 0, 0]);
+      return { share: sum[3] / Math.max(1, total), rgb: sum.slice(0, 3).map((v) => v / Math.max(1, sum[3])) };
+    })
+    .sort((a, b) => b.share - a.share);
+  const found = [];
+  for (const p of peaks) {
+    if (p.share < 0.05 || found.length === 3) break;
+    p.hue = rvHue(...p.rgb);
+    if (found.every((f) => rvHueGap(f.hue, p.hue) >= 50)) found.push(p);
+  }
+  // Too few colored pixels to call it a color of the picture
+  return total / (data.length / 4) < 12 ? [] : found;
+}
+function rvHue(r, g, b) {
+  const high = Math.max(r, g, b);
+  const d = high - Math.min(r, g, b) || 1;
+  return (60 * (high === r ? (g - b) / d + 6 : high === g ? (b - r) / d + 2 : (r - g) / d + 4)) % 360;
+}
+const rvHueGap = (a, b) => 180 - Math.abs(180 - Math.abs(a - b));
+
 /* Draws the background onto a new canvas. Returns null if the artwork can't be read. */
 function rvPaintBackground(cover, record) {
   const N = 128;
@@ -254,6 +290,7 @@ function rvPaintBackground(cover, record) {
     sharpCtx.imageSmoothingQuality = "high";
     sharpCtx.drawImage(source, w * inset, w * inset, w * (1 - 2 * inset), w * (1 - 2 * inset), 0, 0, FINE, FINE);
     const px = sharpCtx.getImageData(0, 0, FINE, FINE);
+    const colors = rvMainColors(px.data);
     for (let i = 0; i < px.data.length; i += 4) {
       const [r, g, b] = px.data.subarray(i, i + 3);
       px.data[i + 3] = 14 + 241 * Math.min(1, ((Math.max(r, g, b) - Math.min(r, g, b)) / 150) ** 1.4);
@@ -264,7 +301,7 @@ function rvPaintBackground(cover, record) {
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(sharp, 0, 0, N, N);
     ctx.filter = "none";
-    return ctx.getImageData(0, 0, N, N);
+    return { ctx, colors, image: ctx.getImageData(0, 0, N, N) };
   };
   const colorfulness = ({ data }) => {
     let sum = 0;
@@ -274,13 +311,43 @@ function rvPaintBackground(cover, record) {
   let image;
   let usesRecord = false;
   try {
-    image = read(cover, 0);
-    // A black and white cover: the record may be the colorful one.
-    if (colorfulness(image) < 0.06) {
+    let art = read(cover, 0);
+    let colors = art.colors;
+    // A cover with a single color, or none, borrows the rest from the record.
+    if (colors.length < 2) {
       usesRecord = true;
-      const other = record ? read(record, 0.15) : image;
-      if (colorfulness(other) > colorfulness(image)) image = other;
+      const other = record && read(record, 0.15);
+      if (other && colorfulness(art.image) < 0.06 && colorfulness(other.image) > colorfulness(art.image)) {
+        art = other;
+        colors = other.colors;
+      } else if (other) {
+        colors = [...colors, ...other.colors.filter((c) => colors.every((f) => rvHueGap(f.hue, c.hue) >= 50))].slice(0, 2);
+      }
     }
+    image = art.image;
+    // The window shows only the middle of the canvas. A main color that is missing there gets a soft area of its own.
+    const [x0, x1, y0, y1] = [0.17, 0.83, 0.3, 0.7].map((v) => Math.round(v * N));
+    const shown = (hue) => {
+      let n = 0;
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+        const [r, g, b] = image.data.subarray((y * N + x) * 4, (y * N + x) * 4 + 3);
+        if (Math.max(r, g, b) - Math.min(r, g, b) > 18 && rvHueGap(rvHue(r, g, b), hue) < 35) n += 1;
+      }
+      return n / ((x1 - x0) * (y1 - y0));
+    };
+    const spots = [[0.24, 0.3, 0.4], [0.84, 0.62, 0.26]];
+    for (const { hue, rgb } of colors) {
+      if (!spots.length || shown(hue) >= 0.16) continue;
+      const [x, y, r] = spots.shift().map((v) => v * N);
+      const color = rgb.map(Math.round).join(" ");
+      const glow = art.ctx.createRadialGradient(x, y, 0, x, y, r);
+      glow.addColorStop(0, `rgb(${color})`);
+      glow.addColorStop(0.35, `rgb(${color} / .85)`);
+      glow.addColorStop(1, `rgb(${color} / 0)`);
+      art.ctx.fillStyle = glow;
+      art.ctx.fillRect(0, 0, N, N);
+    }
+    image = art.ctx.getImageData(0, 0, N, N);
   } catch {
     return null;
   }
@@ -828,7 +895,7 @@ function createRealVinylUI(engine) {
       const cover = await rvLoadArtwork(url);
       if (colorsFor !== key) return; // the song changed meanwhile
       const made = cover && rvPaintBackground(cover, source === "none" ? null : engine.element);
-      // Only a colorless cover has to be painted again when the record changes.
+      // Only a cover with too little color has to be painted again when the record changes.
       if (needsRecord !== !!made?.usesRecord) {
         needsRecord = !needsRecord;
         colorsFor = "";
