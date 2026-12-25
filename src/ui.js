@@ -51,8 +51,19 @@ function rvArmAngle(progress) {
   return ((toSpindle - offset) * 180) / Math.PI;
 }
 
-/* ----------------------------------------------------------------- tonearm */
-function rvCreateTonearm() {
+/* The other way round: how far into the side the needle is at this angle. Below 0 it is off the record. */
+function rvArmProgress(angle) {
+  const { record, pivot, armLength: L, grooveOuter, grooveInner } = RV_GEO;
+  const a = (angle * Math.PI) / 180;
+  const r = Math.hypot(pivot.x - Math.sin(a) * L - record.x, pivot.y + Math.cos(a) * L - record.y) / record.r;
+  return (grooveOuter - r) / (grooveOuter - grooveInner);
+}
+
+/* ----------------------------------------------------------------- tonearm
+ * onDrop(progress) runs when the arm is let go: 0..1 on the record, null beside it.
+ * getLabel(progress) is the text shown next to the needle meanwhile.
+ */
+function rvCreateTonearm({ onDrop, getLabel }) {
   const { pivot, arm, base, shadowPad: pad, armLength: L } = RV_GEO;
   const root = document.createElement("div");
   root.className = "rv-tonearm";
@@ -74,6 +85,16 @@ function rvCreateTonearm() {
   const foot = layer(RV_SPRITES.graphite.base, base);
   const shadow = layer(RV_SPRITES.armShadow, arm, pad);
   const metal = layer(RV_SPRITES.graphite.arm, arm);
+  const grip = document.createElement("div"); // wider than the arm, so it is easy to grab
+  grip.className = "rv-grip";
+  const GRIP = [-5, 4, 10, L + 4];
+  grip.style.cssText =
+    `left:${pivot.x + GRIP[0]}%;top:${pivot.y + GRIP[1]}%;width:${GRIP[2]}%;height:${GRIP[3]}%;` +
+    `transform-origin:50% ${(-GRIP[1] / GRIP[3]) * 100}%`;
+  const label = document.createElement("div");
+  label.className = "rv-time";
+  label.hidden = true;
+  root.append(grip, label);
 
   // Heights above the record, in % of the square; the light comes from the upper left.
   const PIVOT_HEIGHT = 2.6;
@@ -86,8 +107,10 @@ function rvCreateTonearm() {
   let playing = false;
   let frame = 0;
   let last = 0;
+  let drag = null; // { from, moved, x, y, back }
 
   const draw = () => {
+    grip.style.transform = `rotate(${angle.toFixed(3)}deg)`;
     metal.style.transform = `rotate(${angle.toFixed(3)}deg) scale(${(1 + lift * 0.008).toFixed(4)})`;
     // The shadow touches the needle on the groove and drifts away from it with
     // height, so it is the arm's outline moved by two known points.
@@ -112,11 +135,12 @@ function rvCreateTonearm() {
     last = now;
     const gap = target - angle;
     // Like a cueing lever: up, across, then down.
-    const mustMove = Math.abs(gap) > 0.6;
-    const wantLift = mustMove ? 1 : playing ? 0 : 0.5;
+    const mustMove = !drag && Math.abs(gap) > 0.6;
+    const wantLift = drag || mustMove ? 1 : playing ? 0 : 0.5;
     lift += (wantLift - lift) * (1 - Math.exp(-dt * (wantLift ? 9 : 5)));
     if (Math.abs(wantLift - lift) < 0.002) lift = wantLift;
-    if (!mustMove) angle = lift < 0.05 ? target : angle + gap * (1 - Math.exp(-dt * 6));
+    if (drag) angle += gap * (1 - Math.exp(-dt * 30));
+    else if (!mustMove) angle = lift < 0.05 ? target : angle + gap * (1 - Math.exp(-dt * 6));
     else if (lift > 0.8) angle += Math.sign(gap) * Math.min(Math.abs(gap), Math.max(2, Math.abs(gap) * 3.2) * dt);
     draw();
     const settled = lift === wantLift && Math.abs(target - angle) < 0.01;
@@ -124,9 +148,70 @@ function rvCreateTonearm() {
     frame = settled ? 0 : requestAnimationFrame(step);
   };
 
+  const wake = () => {
+    if (frame) return;
+    last = performance.now();
+    frame = requestAnimationFrame(step);
+  };
+
+  /* ---- moving the arm by hand ---- */
+  const pointerAngle = (e) => {
+    const box = root.getBoundingClientRect();
+    const dx = e.clientX - (box.left + (box.width * pivot.x) / 100);
+    const dy = e.clientY - (box.top + (box.height * pivot.y) / 100);
+    return (Math.atan2(-dx, dy) * 180) / Math.PI;
+  };
+  const onRecord = (a) => {
+    const p = rvArmProgress(a);
+    return p < -0.03 ? null : Math.min(1, Math.max(0, p));
+  };
+  const letGo = (dropped) => {
+    if (!drag) return;
+    const { moved, back } = drag;
+    drag = null;
+    label.hidden = true;
+    root.classList.remove("rv-held");
+    // Letting go also counts as a click on whatever is under the needle.
+    const swallow = (e) => (e.stopPropagation(), e.preventDefault());
+    addEventListener("click", swallow, true);
+    setTimeout(() => removeEventListener("click", swallow, true));
+    const progress = onRecord(target);
+    if (dropped && moved) {
+      playing = progress !== null;
+      target = playing ? rvArmAngle(progress) : RV_GEO.restAngle;
+    } else target = back;
+    wake();
+    if (dropped && moved) onDrop(progress);
+  };
+  grip.addEventListener("pointerdown", (e) => {
+    if (e.button) return;
+    e.preventDefault();
+    try { grip.setPointerCapture(e.pointerId); } catch {}
+    drag = { from: angle - pointerAngle(e), moved: false, x: e.clientX, y: e.clientY, back: target };
+    target = angle;
+    root.classList.add("rv-held");
+    wake();
+  });
+  grip.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 4) drag.moved = true;
+    if (!drag.moved) return;
+    target = Math.min(rvArmAngle(1), Math.max(RV_GEO.restAngle, drag.from + pointerAngle(e)));
+    const a = (target * Math.PI) / 180;
+    label.hidden = false;
+    label.textContent = getLabel(onRecord(target));
+    label.style.left = `${pivot.x - Math.sin(a) * L}%`;
+    label.style.top = `${pivot.y + Math.cos(a) * L}%`;
+    wake();
+  });
+  grip.addEventListener("pointerup", () => letGo(true));
+  grip.addEventListener("pointercancel", () => letGo(false));
+  grip.addEventListener("lostpointercapture", () => letGo(false));
+
   draw();
   return {
     element: root,
+    grip,
     /* "graphite", "silver" or "off" */
     setFinish(finish) {
       root.hidden = finish === "off";
@@ -136,94 +221,184 @@ function rvCreateTonearm() {
     },
     /* progress 0..1; the arm waits on its rest while paused */
     update(progress, isPlaying) {
+      if (drag) return;
       const nextTarget = isPlaying && progress !== null ? rvArmAngle(progress) : RV_GEO.restAngle;
       if (nextTarget === target && isPlaying === playing) return;
       target = nextTarget;
       playing = isPlaying && progress !== null;
-      if (!frame) {
-        last = performance.now();
-        frame = requestAnimationFrame(step);
-      }
+      wake();
     },
     getPose: () => ({ angle, lift, target }),
   };
 }
 
-/* ------------------------------------------------------------ album colors */
-function rvToOklch(r, g, b) {
-  const lin = (c) => ((c /= 255) <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
-  r = lin(r); g = lin(g); b = lin(b);
-  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
-  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
-  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
-  const A = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
-  const B = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
-  return [
-    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
-    Math.hypot(A, B),
-    ((Math.atan2(B, A) * 180) / Math.PI + 360) % 360,
-  ];
-}
+/* -------------------------------------------------------------- background
+ * The artwork itself, blurred until only its colors are left and evened out so
+ * that Spotify's white and grey text stays readable on it.
+ */
+const RV_MAX_LIGHT = 0.15; // relative luminance: white text keeps a contrast of 5 to 1
 
-/* Two colors from RGBA pixels, kept dark enough for Spotify's white text. */
-function rvPalette(data) {
-  const bins = Array.from({ length: 24 }, () => ({ w: 0, l: 0, c: 0, x: 0, y: 0 }));
-  let grayL = 0;
-  let count = 0;
+/* Draws the background onto a new canvas. Returns null if the artwork can't be read. */
+function rvPaintBackground(cover, record) {
+  const N = 128;
+  const make = (size) => {
+    const c = document.createElement("canvas");
+    c.width = c.height = size;
+    return [c, c.getContext("2d", { willReadFrequently: true })];
+  };
+  // White, black and grey areas are made see-through before the blur, so they don't wash the colors out.
+  const read = (source, inset) => {
+    const FINE = 400; // large enough to keep thin strokes of color apart from the white between them
+    const [sharp, sharpCtx] = make(FINE);
+    const w = source.naturalWidth || source.width;
+    sharpCtx.imageSmoothingQuality = "high";
+    sharpCtx.drawImage(source, w * inset, w * inset, w * (1 - 2 * inset), w * (1 - 2 * inset), 0, 0, FINE, FINE);
+    const px = sharpCtx.getImageData(0, 0, FINE, FINE);
+    for (let i = 0; i < px.data.length; i += 4) {
+      const [r, g, b] = px.data.subarray(i, i + 3);
+      px.data[i + 3] = 14 + 241 * Math.min(1, ((Math.max(r, g, b) - Math.min(r, g, b)) / 150) ** 1.4);
+    }
+    sharpCtx.putImageData(px, 0, 0);
+    const [, ctx] = make(N);
+    ctx.filter = "blur(11px)";
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(sharp, 0, 0, N, N);
+    ctx.filter = "none";
+    return ctx.getImageData(0, 0, N, N);
+  };
+  const colorfulness = ({ data }) => {
+    let sum = 0;
+    for (let i = 0; i < data.length; i += 4) sum += Math.max(data[i], data[i + 1], data[i + 2]) - Math.min(data[i], data[i + 1], data[i + 2]);
+    return sum / (data.length / 4) / 255;
+  };
+  let image;
+  let usesRecord = false;
+  try {
+    image = read(cover, 0);
+    // A black and white cover: the record may be the colorful one.
+    if (colorfulness(image) < 0.06) {
+      usesRecord = true;
+      const other = record ? read(record, 0.15) : image;
+      if (colorfulness(other) > colorfulness(image)) image = other;
+    }
+  } catch {
+    return null;
+  }
+  const { data } = image;
+  const toLinear = (c) => ((c /= 255) <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  const toByte = (c) => 255 * (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055);
+  const luma = (r, g, b) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  // Pale colors gain the most; true greys stay grey.
+  const boost = (rgb) => {
+    const high = Math.max(...rgb);
+    const s = (high - Math.min(...rgb)) / Math.max(0.0001, high);
+    return 1 + Math.min(1, Math.max(0, (s - 0.03) / 0.09)) * (1.5 / Math.sqrt(s + 0.02) - 0.6);
+  };
+  let brightest = 0.001;
+  const pixels = [];
   for (let i = 0; i < data.length; i += 4) {
-    const [l, c, h] = rvToOklch(data[i], data[i + 1], data[i + 2]);
-    grayL += l;
-    count += 1;
-    if (c < 0.03 || l < 0.12 || l > 0.97) continue;
-    const bin = bins[Math.floor(h / 15) % 24];
-    const w = c; // vivid areas speak louder than large dull ones
-    bin.w += w;
-    bin.l += l * w;
-    bin.c += c * w;
-    bin.x += Math.cos((h * Math.PI) / 180) * w;
-    bin.y += Math.sin((h * Math.PI) / 180) * w;
+    const rgb = [toLinear(data[i]), toLinear(data[i + 1]), toLinear(data[i + 2])];
+    const y = luma(...rgb);
+    brightest = Math.max(brightest, y);
+    pixels.push([rgb, y]);
   }
-  const found = bins
-    .filter((b) => b.w > count * 0.002)
-    .sort((a, b) => b.w - a.w)
-    .map((b) => ({ w: b.w, l: b.l / b.w, c: b.c / b.w, h: ((Math.atan2(b.y, b.x) * 180) / Math.PI + 360) % 360 }));
-  const css = (l, c, h) => `oklch(${l.toFixed(3)} ${c.toFixed(3)} ${h.toFixed(1)})`;
-  if (!found.length) {
-    const l = 0.2 + (grayL / Math.max(1, count)) * 0.16;
-    return [css(l, 0, 0), css(l * 0.6, 0, 0)];
+  const average = [0, 0, 0];
+  pixels.forEach(([rgb, y], k) => {
+    const saturation = boost(rgb);
+    const vivid = rgb.map((c) => Math.max(0, y + (c - y) * saturation));
+    // Darkened yellow and orange look like mud, so they lean towards red.
+    if (vivid[0] > vivid[1] && vivid[1] > vivid[2]) vivid[1] -= (vivid[1] - vivid[2]) * 0.5;
+    const to = RV_MAX_LIGHT * Math.max(0.22, (y / brightest) ** 0.5);
+    const scale = to / Math.max(0.0005, luma(...vivid));
+    vivid.forEach((c, z) => {
+      data[k * 4 + z] = toByte(Math.min(1, c * scale));
+      average[z] += data[k * 4 + z] / pixels.length;
+    });
+    data[k * 4 + 3] = 255;
+  });
+  const [small, smallCtx] = make(N);
+  smallCtx.putImageData(image, 0, 0);
+  const SIZE = 512;
+  const [canvas, ctx] = make(SIZE);
+  ctx.imageSmoothingQuality = "high";
+  ctx.filter = "blur(6px)";
+  ctx.drawImage(small, -24, -24, SIZE + 48, SIZE + 48);
+  // A trace of noise, or dark gradients show bands.
+  const out = ctx.getImageData(0, 0, SIZE, SIZE);
+  for (let i = 0; i < out.data.length; i += 4) {
+    const n = (Math.random() - 0.5) * 3;
+    for (let z = 0; z < 3; z++) out.data[i + z] += n;
   }
-  const first = found[0];
-  const apart = (a, b) => Math.abs(((a.h - b.h + 540) % 360) - 180);
-  // The second color should contrast in hue. Yellows are skipped: darkened, they turn to mud.
-  const second =
-    found
-      .filter((b) => b.w > first.w * 0.08 && apart(b, first) > 35 && (b.h < 65 || b.h > 125))
-      .sort((a, b) => b.w * apart(b, first) - a.w * apart(a, first))[0] || first;
-  const level = (b, min, max) => Math.min(max, Math.max(min, b.l * 0.62));
-  return [
-    css(level(first, 0.28, 0.38), Math.min(first.c, 0.12), first.h),
-    css(level(second, 0.18, 0.25), Math.min(second.c, 0.09), second.h),
-  ];
+  ctx.putImageData(out, 0, 0);
+  return { canvas, usesRecord, average: `rgb(${average.map(Math.round).join(" ")})` };
 }
 
-function rvColorsFromImage(url) {
+function rvLoadArtwork(url) {
   return new Promise((resolve) => {
     const img = new Image();
     img.crossOrigin = "anonymous";
+    img.onload = () => resolve(img);
     img.onerror = () => resolve(null);
-    img.onload = () => {
-      try {
-        const c = document.createElement("canvas");
-        c.width = c.height = 48;
-        const ctx = c.getContext("2d", { willReadFrequently: true });
-        ctx.drawImage(img, 0, 0, 48, 48);
-        resolve(rvPalette(ctx.getImageData(0, 0, 48, 48).data));
-      } catch {
-        resolve(null);
-      }
-    };
     img.src = url;
   });
+}
+
+/* ------------------------------------------------------------ record size
+ * The record may grow past the cover's square, but not over anything Spotify
+ * shows around it. Returns a box in viewport pixels.
+ */
+const RV_GROW = 1.35;
+const RV_GROW_BOTH = 1.15;
+const RV_BOTH_SHIFT = 0.66; // how far the record is out of its sleeve, as a share of its width
+
+function rvFreeBox(img, root, host, both) {
+  const cover = img.getBoundingClientRect();
+  const wide = both ? 1 + RV_BOTH_SHIFT : 1;
+  const area = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+  for (let el = host; el; el = el === root ? null : el.parentElement) {
+    if (el !== root && (el.hasAttribute("data-rv-frame") || getComputedStyle(el).overflow === "visible")) continue;
+    const r = el.getBoundingClientRect();
+    area.left = Math.max(area.left, r.left);
+    area.top = Math.max(area.top, r.top);
+    area.right = Math.min(area.right, r.right);
+    area.bottom = Math.min(area.bottom, r.bottom);
+  }
+  const gap = Math.max(6, Math.min(20, cover.width * 0.025));
+  const hits = (a, b, pad) => a.left < b.right + pad && a.right > b.left - pad && a.top < b.bottom + pad && a.bottom > b.top - pad;
+  // Hidden controls count too, so the record keeps its size when they come and go.
+  const others = [];
+  for (const el of root.querySelectorAll("*")) {
+    if (host.contains(el) || el.contains(host) || el.closest(".rv-bg")) continue;
+    const text = [...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim());
+    const sticky = getComputedStyle(el).position === "sticky"; // a header the record would slide under
+    if (!sticky && !text && !el.matches("img, video, button, svg, input")) continue;
+    let r = el.getBoundingClientRect();
+    if (text && !sticky) {
+      // The words, not the full-width box around them
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      r = range.getBoundingClientRect();
+    }
+    if (r.width && r.height && !hits(cover, r, -1)) others.push(r);
+  }
+  const cx = cover.left + cover.width / 2;
+  const cy = cover.top + cover.height / 2;
+  const reach = cover.height * 0.25;
+  for (let k = both ? RV_GROW_BOTH : RV_GROW; k * wide > 1; k -= 0.02) {
+    const height = cover.height * k;
+    const width = height * wide;
+    const left = Math.min(Math.max(cx - width / 2, area.left + gap), area.right - gap - width);
+    if (left < area.left + gap - 0.5 || (!both && Math.abs(left + width / 2 - cx) > 1)) continue;
+    for (let move = 0; move <= reach; move += 6) {
+      for (const top of [cy - height / 2 - move, cy - height / 2 + move]) {
+        const box = { left, top, right: left + width, bottom: top + height, width, height };
+        if (top < area.top + gap || box.bottom > area.bottom - gap) continue;
+        if (!others.some((r) => hits(box, r, gap))) return box;
+      }
+    }
+  }
+  const height = cover.height / wide;
+  return { left: cover.left, top: cy - height / 2, width: cover.width, height };
 }
 
 /* -------------------------------------------------- finding Spotify's cover
@@ -284,7 +459,9 @@ function rvFindBigCover(track, panel) {
     if (panel?.contains(img) || img.closest('#main-view, .Root__main-view, [role="dialog"], [aria-modal="true"]')) continue;
     if (!rvIsCover(img, track, min)) continue;
     let root = img.parentElement;
-    while (root.parentElement !== document.body && root.offsetWidth < innerWidth * 0.8) root = root.parentElement;
+    // The pane that fills the window, not a scrolled list or a row inside it
+    const small = (el) => el.offsetWidth < innerWidth * 0.8 || el.offsetHeight < innerHeight * 0.8 || el.offsetHeight > innerHeight + 4;
+    while (root.parentElement !== document.body && small(root)) root = root.parentElement;
     return { surface: "fullscreen", root, img };
   }
   return null;
@@ -292,20 +469,25 @@ function rvFindBigCover(track, panel) {
 
 /* ------------------------------------------------------------------ styles */
 const RV_CSS = `
-@property --rv-c1 { syntax: "<color>"; inherits: true; initial-value: #121212; }
-@property --rv-c2 { syntax: "<color>"; inherits: true; initial-value: #121212; }
-
 /* Spotify's own cover and the card around it, while the record is in its place */
 img[data-rv-cover] { opacity: 0 !important; }
 [data-rv-frame] { background: none !important; box-shadow: none !important; overflow: visible !important; }
 [data-rv-frame]::before, [data-rv-frame]::after { display: none !important; }
 
-.rv-overlay { position: absolute; z-index: 1; pointer-events: none; container-type: size; }
-.rv-record { position: absolute; inset: 0; }
+/* --rv-s is the record's width, --rv-x how far it is moved out of the sleeve */
+.rv-overlay { position: absolute; z-index: 1; pointer-events: none; }
+.rv-overlay.rv-smooth, .rv-smooth > :is(.rv-record, .rv-tonearm, .rv-sleeve) {
+  transition: left .55s cubic-bezier(.3, 0, .1, 1), top .55s cubic-bezier(.3, 0, .1, 1), width .55s cubic-bezier(.3, 0, .1, 1), height .55s cubic-bezier(.3, 0, .1, 1), opacity .4s; }
+.rv-record, .rv-tonearm { position: absolute; top: 0; left: var(--rv-x); width: var(--rv-s); height: var(--rv-s); }
+.rv-record { isolation: isolate; border-radius: 50%; pointer-events: auto; cursor: pointer; }
+.rv-record:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.rv-sleeve { position: absolute; left: 0; top: 0; width: var(--rv-s) !important; height: var(--rv-s) !important; max-width: none; margin: 0; object-fit: cover; border-radius: 4px; opacity: 0;
+  box-shadow: calc(var(--rv-s) * .012) calc(var(--rv-s) * .016) calc(var(--rv-s) * .06) rgb(0 0 0 / .55); }
+.rv-both .rv-sleeve { opacity: 1; pointer-events: auto; cursor: pointer; }
 .rv-tonearm[hidden], .rv-empty > :not(.rv-more) { display: none; }
 /* Its inner line keeps a black record visible on Spotify's dark panel. */
 .rv-record::before { content: ""; position: absolute; inset: 0; border-radius: 50%;
-  z-index: 1; box-shadow: 1.2cqw 1.6cqw 4cqw rgb(0 0 0 / .5), inset 0 0 0 1px rgb(255 255 255 / .14); }
+  z-index: 1; pointer-events: none; box-shadow: calc(var(--rv-s) * .012) calc(var(--rv-s) * .016) calc(var(--rv-s) * .04) rgb(0 0 0 / .5), inset 0 0 0 1px rgb(255 255 255 / .14); }
 .rv-disc { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50%; will-change: transform; }
 /* Light from the upper left, as on the tonearm. It stays still while the record turns. */
 .rv-record::after { content: ""; position: absolute; inset: 0; border-radius: 50%; mix-blend-mode: screen;
@@ -313,8 +495,12 @@ img[data-rv-cover] { opacity: 0 !important; }
   mask: radial-gradient(closest-side, transparent 35%, #000 38%); }
 .rv-tonearm + .rv-credit { text-shadow: 0 0 4px rgb(0 0 0 / .8); }
 .rv-host-drop .rv-record { outline: 2px dashed #fff; outline-offset: 2px; border-radius: 50%; }
-.rv-tonearm, .rv-tonearm img { position: absolute; }
-.rv-tonearm { inset: 0; }
+.rv-tonearm img, .rv-grip, .rv-time { position: absolute; }
+.rv-grip { pointer-events: auto; cursor: grab; touch-action: none; }
+.rv-held .rv-grip { cursor: grabbing; }
+.rv-time { transform: translate(-50%, 14px); padding: 3px 8px; border-radius: 4px; background: rgb(0 0 0 / .8); color: #fff;
+  font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rv-time[hidden] { display: none; }
 .rv-tonearm img { max-width: none; user-select: none; will-change: transform; }
 
 .rv-credit { position: absolute; right: 0; bottom: 0; width: min-content; min-width: 70px; text-align: right;
@@ -349,24 +535,37 @@ img[data-rv-cover] { opacity: 0 !important; }
 .rv-menu form button { justify-content: center; margin-top: 10px; padding: 6px 12px; border-radius: 999px; background: #fff; color: #000; font-weight: 700; }
 .rv-menu form button:hover:not(:disabled), .rv-menu form button:focus-visible { background: #f0f0f0; outline: 2px solid #fff; outline-offset: 2px; }
 
-/* Optional: album colors behind Spotify's own full screen and panel */
-[data-rv-tint] { transition: --rv-c1 1.2s ease, --rv-c2 1.2s ease;
-  background: radial-gradient(120% 80% at 20% 0%, var(--rv-c1), transparent 75%), linear-gradient(var(--rv-c1), var(--rv-c2)) !important; }
-[data-rv-tint] :is([data-npv-root], .main-nowPlayingView-panel, .main-nowPlayingView-content, .over-cinema-scroll) { background-color: transparent !important; }
+/* Album colors behind Spotify's own full screen and panel */
+[data-rv-tint] { isolation: isolate; }
+[data-rv-clear] { background: none !important; }
+[data-rv-hide] { opacity: 0 !important; }
+.rv-bg { position: absolute; inset: 0; z-index: -1; overflow: hidden; border-radius: inherit; pointer-events: none; container-type: size; background: #0c0c0c; }
+[data-rv-tint="panel"] > .rv-bg { filter: brightness(.68); } /* small grey text here */
+.rv-bg::after { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent 55%, rgb(0 0 0 / .35)); }
+.rv-bg div { position: absolute; inset: 0; animation: rv-in 1.2s ease both; }
+.rv-bg canvas { position: absolute; left: 50%; top: 50%; width: 150cqmax; height: 150cqmax; margin: -75cqmax 0 0 -75cqmax; animation: rv-drift 38s ease-in-out infinite alternate; }
+.rv-bg canvas + canvas { opacity: .22; animation-duration: 53s; animation-direction: alternate-reverse; }
+.rv-bg:not(.rv-playing) canvas { animation-play-state: paused; }
+@keyframes rv-in { from { opacity: 0; } }
+/* A slow sway: a full turn would mix opposite colors into grey. */
+@keyframes rv-drift { from { transform: rotate(-22deg); } to { transform: rotate(22deg) scale(1.12); } }
+@media (prefers-reduced-motion: reduce) { .rv-bg canvas { animation: none; } .rv-smooth, .rv-smooth > * { transition: none !important; } }
 [data-rv-tint] { --section-background-base: rgb(255 255 255 / .08); --background-tinted-base: rgb(255 255 255 / .08); }
 /* the panel's header stays opaque once text scrolls under it */
-[data-rv-tint] [data-npv-root] > :first-child { --background-base: var(--rv-c1); }
+[data-rv-tint] [data-npv-root] > :first-child { --background-base: var(--rv-head); }
 `;
 
 /* -------------------------------------------------------------------- main */
 function createRealVinylUI(engine) {
   const TINT_KEY = "tint";
   const store = engine.settings;
-  let tintOn = store.get(TINT_KEY) === "on";
-  const ARM_LOOKS = ["graphite", "silver", "off"];
-  let armLook = ARM_LOOKS.includes(store.get("arm")) ? store.get("arm") : "graphite";
+  let tintOn = store.get(TINT_KEY) !== "off";
+  const ARM_LOOKS = ["silver", "graphite", "off"];
+  let armLook = ARM_LOOKS.includes(store.get("arm")) ? store.get("arm") : "silver";
   let mounted = null; // { surface, root, img, host, frames }
-  let colorsFor = null;
+  let both = store.get("view") === "both"; // the record together with its cover
+  let held = null; // where the arm was dropped, until Spotify catches up
+  let colorsFor = "";
   let menu = null;
 
   const style = document.createElement("style");
@@ -379,7 +578,25 @@ function createRealVinylUI(engine) {
   const record = document.createElement("div");
   record.className = "rv-record";
   record.append(engine.element);
-  const tonearm = rvCreateTonearm();
+  record.tabIndex = 0;
+  record.setAttribute("role", "button");
+  const sleeve = document.createElement("img");
+  sleeve.className = "rv-sleeve";
+  sleeve.alt = "";
+  sleeve.draggable = false;
+  const clock = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
+  const tonearm = rvCreateTonearm({
+    getLabel: (progress) => (progress === null ? "Pause" : clock(progress * Spicetify.Player.getDuration())),
+    onDrop(progress) {
+      const player = Spicetify.Player;
+      held = { progress, until: performance.now() + 1500 };
+      if (progress === null) return player.pause();
+      const duration = player.getDuration();
+      // Stop just short of the end, or letting go there skips the song.
+      player.seek(Math.round(Math.max(0, Math.min(progress * duration, duration - 2000))));
+      if (!player.isPlaying()) player.play();
+    },
+  });
   tonearm.setFinish(armLook);
   const credit = document.createElement("a");
   credit.className = "rv-credit";
@@ -394,9 +611,27 @@ function createRealVinylUI(engine) {
   more.setAttribute("aria-expanded", "false");
   more.innerHTML =
     '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="8" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="13" cy="8" r="1.5"/></svg>';
-  overlay.append(record, tonearm.element, credit, more);
+  overlay.append(record, sleeve, tonearm.element, credit, more);
   // The cover underneath is often a link; the add-on's own controls are not.
-  for (const el of [more, credit]) for (const type of ["click", "mousedown", "pointerdown", "dblclick"]) el.addEventListener(type, (e) => e.stopPropagation());
+  for (const el of [more, credit, record, sleeve, tonearm.grip]) for (const type of ["click", "mousedown", "pointerdown", "dblclick", "dragstart"]) {
+    el.addEventListener(type, (e) => {
+      e.stopPropagation();
+      if (el !== credit && type !== "pointerdown") e.preventDefault();
+    });
+  }
+  const toggleBoth = () => {
+    both = !both;
+    store.set("view", both ? "both" : "record");
+    place(true);
+  };
+  record.addEventListener("click", toggleBoth);
+  sleeve.addEventListener("click", toggleBoth);
+  record.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault();
+    e.stopPropagation();
+    toggleBoth();
+  });
   more.addEventListener("click", (e) => {
     e.preventDefault();
     menu ? closeMenu() : openMenu(more);
@@ -444,21 +679,47 @@ function createRealVinylUI(engine) {
   });
 
   /* ---- cover swap ---- */
-  function place() {
+  let smoothTimer = 0;
+  function place(smooth) {
     if (!mounted) return;
-    const a = mounted.img.getBoundingClientRect();
-    const b = mounted.host.getBoundingClientRect();
+    const { img, host, root } = mounted;
+    const a = img.getBoundingClientRect();
+    const b = host.getBoundingClientRect();
     if (!a.width) return;
+    const shown = engine.getState().source !== "none";
+    const box = shown ? rvFreeBox(img, root, host, both) : a;
+    if (smooth === true) {
+      overlay.classList.add("rv-smooth");
+      clearTimeout(smoothTimer);
+      smoothTimer = setTimeout(() => overlay.classList.remove("rv-smooth"), 700);
+      overlay.offsetWidth; // start from where it is now
+    }
     // Layout pixels, in case Spotify is mid-way through a scale animation.
-    const k = mounted.img.offsetWidth / a.width;
+    const k = img.offsetWidth / a.width;
+    overlay.classList.toggle("rv-both", both && shown);
     Object.assign(overlay.style, {
-      left: `${(a.left - b.left) * k + mounted.host.scrollLeft}px`,
-      top: `${(a.top - b.top) * k + mounted.host.scrollTop}px`,
-      width: `${mounted.img.offsetWidth}px`,
-      height: `${mounted.img.offsetHeight}px`,
+      left: `${(box.left - b.left) * k + host.scrollLeft}px`,
+      top: `${(box.top - b.top) * k + host.scrollTop}px`,
+      width: `${box.width * k}px`,
+      height: `${box.height * k}px`,
     });
+    overlay.style.setProperty("--rv-s", `${box.height * k}px`);
+    overlay.style.setProperty("--rv-x", `${both && shown ? box.height * k * RV_BOTH_SHIFT : 0}px`);
+    const art = img.currentSrc || img.src;
+    if (sleeve.src !== art) sleeve.src = art;
+    record.setAttribute("aria-label", both ? "Show only the record" : "Show the record with its album cover");
   }
-  const resizes = new ResizeObserver(place);
+  // Spotify may add things around the cover after it; not while the panel is scrolled, when they have moved.
+  let placeTimer = 0;
+  const placeSoon = () => {
+    clearTimeout(placeTimer);
+    placeTimer = setTimeout(() => {
+      for (let el = mounted?.host; el; el = el === mounted.root ? null : el.parentElement) if (el.scrollTop > 2) return;
+      place();
+    }, 120);
+  };
+  const resizes = new ResizeObserver(() => { place(); placeSoon(); });
+  addEventListener("resize", placeSoon);
 
   // Only a real record hides the cover. Without one the overlay holds just the options button.
   function dress(on) {
@@ -475,7 +736,7 @@ function createRealVinylUI(engine) {
     mounted.host.removeAttribute("data-rv-host");
     if (mounted.madeRelative) mounted.host.style.position = "";
     dress(false);
-    mounted.root.removeAttribute("data-rv-tint");
+    showTint(false);
     mounted = null;
   }
 
@@ -494,6 +755,7 @@ function createRealVinylUI(engine) {
     host.append(overlay);
     place();
     resizes.observe(img);
+    resizes.observe(root);
     engine.onShown();
   }
 
@@ -504,8 +766,8 @@ function createRealVinylUI(engine) {
     if (!same) {
       unmount();
       if (found) mount(found);
-    }
-    applyTint(track);
+    } else placeSoon();
+    applyTint();
   }
 
   let queued = false;
@@ -518,25 +780,75 @@ function createRealVinylUI(engine) {
     });
   };
   const watcher = new MutationObserver((list) => {
-    if (list.some((m) => !overlay.contains(m.target) && !menu?.contains(m.target))) queueSync();
+    if (list.some((m) => !overlay.contains(m.target) && !menu?.contains(m.target) && !backdrop.contains(m.target))) queueSync();
   });
 
   /* ---- background ---- */
-  async function applyTint(track) {
-    if (!mounted) return;
-    mounted.root.toggleAttribute("data-rv-tint", tintOn);
-    const url = mounted.img.currentSrc || mounted.img.src;
-    if (!tintOn || !track || colorsFor === url) return;
-    colorsFor = url;
-    const colors = await rvColorsFromImage(url);
-    if (colorsFor !== url) return; // the song changed meanwhile
-    if (!colors) {
-      // Unreadable artwork: keep Spotify's own background rather than a wrong color.
-      mounted?.root.removeAttribute("data-rv-tint");
-      return;
+  const backdrop = document.createElement("div");
+  backdrop.className = "rv-bg";
+  let undoTint = null;
+  let needsRecord = false;
+
+  /* Puts the background behind everything in the surface, and takes away what would cover it. */
+  function showTint(on) {
+    if (on === !!undoTint) return;
+    if (!on) return undoTint(), (undoTint = null);
+    const { root, host, surface } = mounted;
+    const marks = [];
+    const mark = (el, name, value = "") => (el.setAttribute(name, value), marks.push([el, name]));
+    const area = root.getBoundingClientRect();
+    for (let el = host; el && el !== root; el = el.parentElement) {
+      if (!el.hasAttribute("data-rv-frame")) mark(el, "data-rv-clear");
+      // Spotify may paint its own background in an empty layer next to the content.
+      for (const next of el.parentElement.children) {
+        if (next === el || next.textContent.trim() || next.querySelector("img, video, button, input")) continue;
+        const r = next.getBoundingClientRect();
+        if (r.width >= area.width * 0.9 && r.height >= area.height * 0.9) mark(next, "data-rv-hide");
+      }
     }
-    document.documentElement.style.setProperty("--rv-c1", colors[0]);
-    document.documentElement.style.setProperty("--rv-c2", colors[1]);
+    mark(root, "data-rv-tint", surface);
+    const madeRelative = getComputedStyle(root).position === "static";
+    if (madeRelative) root.style.position = "relative";
+    root.append(backdrop);
+    undoTint = () => {
+      backdrop.remove();
+      if (madeRelative) root.style.position = "";
+      for (const [el, name] of marks) el.removeAttribute(name);
+    };
+  }
+
+  async function applyTint() {
+    if (!mounted) return;
+    if (!tintOn) return showTint(false);
+    const url = mounted.img.currentSrc || mounted.img.src;
+    const { source } = engine.getState();
+    const key = url + (needsRecord ? ` ${source === "none" ? "" : engine.element.dataset.photo}` : "");
+    if (colorsFor !== key) {
+      colorsFor = key;
+      const cover = await rvLoadArtwork(url);
+      if (colorsFor !== key) return; // the song changed meanwhile
+      const made = cover && rvPaintBackground(cover, source === "none" ? null : engine.element);
+      // Only a colorless cover has to be painted again when the record changes.
+      if (needsRecord !== !!made?.usesRecord) {
+        needsRecord = !needsRecord;
+        colorsFor = "";
+        if (needsRecord) return applyTint();
+        colorsFor = url;
+      }
+      const old = [...backdrop.children];
+      if (made) {
+        const second = made.canvas.cloneNode();
+        const ctx = second.getContext("2d");
+        ctx.setTransform(-1, 0, 0, 1, second.width, 0);
+        ctx.drawImage(made.canvas, 0, 0);
+        const layer = document.createElement("div");
+        layer.append(made.canvas, second);
+        backdrop.append(layer);
+        document.documentElement.style.setProperty("--rv-head", made.average);
+        setTimeout(() => old.forEach((el) => el.remove()), 1300);
+      } else backdrop.replaceChildren(); // Unreadable artwork: keep Spotify's own background
+    }
+    if (mounted) showTint(tintOn && !!backdrop.lastElementChild);
   }
 
   /* ---- menu ---- */
@@ -656,7 +968,15 @@ function createRealVinylUI(engine) {
   function tick() {
     const player = Spicetify.Player;
     const duration = player.getDuration();
-    tonearm.update(player.data?.item && duration ? player.getProgress() / duration : null, player.isPlaying());
+    let playing = player.isPlaying();
+    let progress = player.data?.item && duration ? player.getProgress() / duration : null;
+    backdrop.classList.toggle("rv-playing", playing);
+    if (held) {
+      const arrived = held.progress === null ? !playing : playing && Math.abs(progress - held.progress) < 0.02;
+      if (arrived || performance.now() > held.until) held = null;
+      else [progress, playing] = [held.progress, held.progress !== null];
+    }
+    tonearm.update(progress, playing);
   }
   /* Call after the engine shows a different photo. */
   function refresh() {
@@ -667,9 +987,11 @@ function createRealVinylUI(engine) {
     credit.hidden = !discogs;
     credit.style.display = discogs ? "" : "none";
     credit.href = discogsUrl || "https://www.discogs.com/";
+    place();
+    applyTint();
   }
 
-  Spicetify.Player.addEventListener("songchange", () => { tick(); queueSync(); });
+  Spicetify.Player.addEventListener("songchange", () => { held = null; tick(); queueSync(); });
   Spicetify.Player.addEventListener("onplaypause", tick);
   Spicetify.Player.addEventListener("onprogress", tick);
   watcher.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["src", "aria-hidden", "inert"] });

@@ -149,24 +149,28 @@
   const clean = s => s.replace(/\s*[([][^)\]]*(deluxe|remaster|edition|version|expanded|anniversary|bonus|explicit|mono|stereo)[^)\]]*[)\]]/gi, "")
     .replace(/\s+-\s+(single|ep|.*remaster.*|.*edition.*)$/i, "").trim();
   const plain = s => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s\(\d+\)/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-  async function searchDiscogs(song, alive) {
+  // The graphite pressing comes first. Otherwise the pressing most people own, which is usually the normal one.
+  const isGraphite = r => (r.formats || []).some(f => /graphite/i.test([f.text, ...(f.descriptions || [])].join(" ")));
+  const order = (a, b) => a.rank - b.rank || b.score - a.score;
+  async function searchDiscogs(song, alive, onFirst) {
     const album = clean(song.album);
-    const found = await discogs("/database/search", { type: "release", format: "Vinyl", artist: song.artist, release_title: album, per_page: 25 });
+    const found = await discogs("/database/search", { type: "release", format: "Vinyl", artist: song.artist, release_title: album, per_page: 100 });
     const want = plain(album), who = plain(song.artist);
     const hits = (found.results || []).filter(r => { const t = plain(r.title || ""); return t.includes(want) && t.includes(who); })
-      .sort((a, b) => (b.community?.have || 0) - (a.community?.have || 0)).slice(0, 8);
+      .sort((a, b) => isGraphite(b) - isGraphite(a) || (b.community?.have || 0) - (a.community?.have || 0)).slice(0, 8);
     const out = [];
-    for (const h of hits) {
+    for (const [rank, h] of hits.entries()) {
       if (!alive()) return null;
       const rel = await discogs("/releases/" + h.id, {});
       for (const im of (rel.images || []).filter(i => i.uri).slice(0, 12)) {
         if (!alive()) return null;
         try { const el = await photo(im.uri), d = findDisc(el);
-          if (d && d.ok) out.push({ url: cutDisc(el, d).toDataURL("image/webp", 0.9), score: d.score, link: rel.uri }); } catch {}
+          if (d && d.ok) out.push({ url: cutDisc(el, d).toDataURL("image/webp", 0.9), score: d.score, rank: isGraphite(rel) ? -1 : rank, link: rel.uri }); } catch {}
       }
       if (out.length >= 6) break;
+      if (out.length && onFirst) { onFirst(out.slice().sort(order)); onFirst = null; } // no need to wait for the less wanted pressings
     }
-    return out.sort((a, b) => b.score - a.score);
+    return out.sort(order);
   }
 
   // ---------- the record on screen ----------
@@ -174,13 +178,13 @@
   const dctx = disc.getContext("2d"); let ui = null;
   const tell = (msg, bad) => { try { S.showNotification(msg, !!bad); } catch {} };
 
-  let song = null, choices = [], pick = 0, note = "", job = 0, shownAt = 0;
+  let song = null, choices = [], pick = 0, note = "", job = 0, shownAt = 0, photos = 0;
   const readSong = () => { const t = S.Player.data?.item || S.Player.data?.track; if (!t) return null; const m = t.metadata || {};
     const art = m.image_xlarge_url || m.image_large_url || m.image_url || "";
     return { title: m.title || t.name || "", artist: (m.artist_name || t.artists?.[0]?.name || ""), album: m.album_title || t.album?.name || "",
       id: m.album_uri || t.album?.uri || m.album_title || "", art: art.replace("spotify:image:", "https://i.scdn.co/image/") }; };
 
-  function paint(src) { dctx.clearRect(0, 0, SIZE, SIZE); dctx.drawImage(src, 0, 0, SIZE, SIZE); }
+  function paint(src) { disc.dataset.photo = ++photos; dctx.clearRect(0, 0, SIZE, SIZE); dctx.drawImage(src, 0, 0, SIZE, SIZE); }
   const text = () => ui?.refresh();
   async function showChoice() { const c = choices[pick]; if (!c) return; const mine = job, i = await loadImg(c.url); if (mine === job) { paint(i); text(); } }
   // No real photo: nothing is made up, Spotify's cover stays and the menu says why
@@ -199,9 +203,10 @@
     if (!ui.isShown()) { song = null; return; } // don't search while hidden
     showNone("Looking for the real record…");
     try {
-      const list = await searchDiscogs(s, alive); if (!alive() || !list) return;
+      const list = await searchDiscogs(s, alive, first => { if (alive()) { choices = first; shownAt = Date.now(); showChoice(); } }); if (!alive() || !list) return;
+      const now = choices[pick]?.url;
       choices = list; shownAt = Date.now(); save("dg:" + s.id, { at: shownAt, list });
-      if (list.length) showChoice(); else { note = "No photo of this record on Discogs. You can add your own."; text(); }
+      if (list.length) { pick = Math.max(0, pick && list.findIndex(c => c.url === now)); if (list[pick].url === now) text(); else showChoice(); } else { note = "No photo of this record on Discogs. You can add your own."; text(); }
     } catch (e) { if (!alive()) return;
       note = { badtoken: "Discogs didn't accept that token. Paste a new one under Discogs token.", busy: "Discogs is busy. Skip back to this song in a minute." }[e.message] || "Couldn't reach Discogs. Skip back to this song to try again."; if (e.message === "badtoken") tell(note, true); text(); }
   }
