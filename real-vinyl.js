@@ -1830,10 +1830,11 @@ img[data-rv-cover] { opacity: 0 !important; }
 .rv-title span { display: block; font-size: 16px; line-height: 24px; opacity: .75; }
 
 /* The lyrics beside the record */
-.rv-title.rv-right { left: auto; right: 32px; bottom: 44px; text-align: right; }
+.rv-title.rv-below { left: 41vw; } /* under the lyrics, which end above it */
 .rv-lyrics { position: absolute; z-index: 2; top: 0; bottom: 0; left: var(--rv-from); right: 4vw; overflow: hidden auto; scrollbar-width: none; overscroll-behavior: contain;
   font-size: var(--rv-size); color: #fff; animation: rv-in .5s ease both; mask-image: linear-gradient(transparent 4%, #000 22%, #000 78%, transparent 96%); }
 .rv-lyrics::-webkit-scrollbar { display: none; }
+.rv-lyrics.rv-short { bottom: 100px; mask-image: linear-gradient(transparent 4%, #000 22%, #000 78%, transparent); }
 .rv-lyrics::before, .rv-lyrics::after { content: ""; display: block; height: 48vh; }
 .rv-lyrics button { display: block; width: 100%; margin: 0; padding: .24em 0; border: 0; background: none; color: inherit; cursor: pointer; pointer-events: auto;
   font: inherit; font-weight: 700; line-height: 1.25; letter-spacing: -.01em; text-align: start; opacity: .62; transition: opacity .25s; overflow-wrap: break-word; }
@@ -1915,7 +1916,6 @@ function createRealVinylUI(engine) {
   const ARM_LOOKS = ["silver", "graphite", "off"];
   let armLook = ARM_LOOKS.includes(store.get("arm")) ? store.get("arm") : "silver";
   let vinylOn = store.get("vinyl") !== "off";
-  let cleanOn = store.get("clean") !== "off"; // full screen without Spotify's bars
   let peeking = false; // the bars are back for now, until full screen is left
   let mounted = null; // { surface, root, img, host, frames }
   let lyricsOn = store.get("lyrics") === "on"; // the song's lyrics beside the record, in the clean full screen
@@ -2196,7 +2196,8 @@ function createRealVinylUI(engine) {
     const on = wanted();
     lyricsButton.setAttribute("aria-pressed", String(lyricsOn && !!bare));
     const edge = on && lyricsLook === "edge";
-    title.classList.toggle("rv-right", edge);
+    title.classList.toggle("rv-below", edge);
+    words.box.classList.toggle("rv-short", edge);
     if (on) {
       if (words.box.parentElement !== mounted.root) mounted.root.append(words.box), (words.at = -1);
       words.box.style.setProperty("--rv-from", edge ? "41vw" : "53.5vw");
@@ -2226,7 +2227,7 @@ function createRealVinylUI(engine) {
     if (performance.now() < words.handsOff) return;
     words.handsOff = 0;
     const line = lines[Math.max(0, n)];
-    words.box.scrollTo({ top: line.offsetTop + line.offsetHeight / 2 - words.box.clientHeight / 2, behavior: first ? "instant" : "smooth" });
+    words.box.scrollTo({ top: line.offsetTop + line.offsetHeight / 2 - innerHeight / 2, behavior: first ? "instant" : "smooth" });
   }
   setInterval(() => words.box.isConnected && !document.hidden && followSong(), 100);
   words.box.addEventListener("wheel", (e) => {
@@ -2308,9 +2309,9 @@ function createRealVinylUI(engine) {
     if (!full) forgetPeek();
     if (holding) return;
     overlay.classList.toggle("rv-full", full);
-    bars.classList.toggle("rv-can", full && (cleanOn || lyricsOn));
+    bars.classList.toggle("rv-can", full);
     lyricsButton.classList.toggle("rv-can", full);
-    if (!full || !(cleanOn || lyricsOn) || peeking) showBars();
+    if (!full || peeking) showBars();
     else {
       const { root } = mounted;
       if (bare?.root !== root) {
@@ -2894,11 +2895,6 @@ function createRealVinylUI(engine) {
       applyClean();
       place(true);
     }, { value: () => (lyricsLook === "edge" ? "Big vinyl" : "Whole vinyl") });
-    item("Clean full screen", (on) => {
-      cleanOn = on;
-      store.set("clean", on ? "on" : "off");
-      peek(false);
-    }, { checked: cleanOn });
     line();
     }
     item("Discogs token", showToken, { keepOpen: true });
