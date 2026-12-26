@@ -177,6 +177,7 @@
   }
 
   // ---------- judging photos, away from Spotify's own thread so nothing stutters ----------
+  const CLEAR = "clear";
   // Pictures with a circle somewhere in them can pass findDisc. A record can also be told by what is on it.
   // Around the middle of vinyl nothing changes quickly, as grooves run in circles. Faces, hands and lettering do.
   // Returns how much of that ring changes quickly: up to 0.18 on real records, 0.23 and more on cut-out artwork.
@@ -245,7 +246,39 @@
       } }
     return best && outer / (1 - Math.acos(best.s) / Math.PI) >= 0.85 ? best : null;
   }
+  // What lies under a clear record shows through it. Round the disc, print and edges below change from one direction to the next, while
+  // clear vinyl hardly does. Returns the part that is disturbed, as angles, or null if there is none or too little clean vinyl.
+  function showsThrough(cut, size) {
+    const n = 180, c = new OffscreenCanvas(size, size), x = c.getContext("2d", { willReadFrequently: true }); x.filter = `blur(${2 * size / 900}px)`; x.drawImage(cut, 0, 0);
+    const o = x.getImageData(0, 0, size, size).data, at = (k, r, z) => { const a = k / n * 2 * Math.PI; return o[(Math.round(size / 2 * (1 + r * Math.sin(a))) * size + Math.round(size / 2 * (1 + r * Math.cos(a)))) * 4 + z]; };
+    const rough = Array.from({ length: n }, (_, k) => { const d = []; for (let r = 0.42; r < 0.95; r += 0.009) d.push(Math.max(...[0, 1, 2].map(z => Math.abs(at(k, r, z) - at(k + 2, r, z))))); return d.sort((a, b) => b - a)[7] > 11.5; });
+    let from = 0, long = 0; // the longest clean stretch
+    for (let k = 0; k < n; k++) { let l = 0; while (l < n && !rough[(k + l) % n]) l++; if (l > long) { long = l; from = k; } }
+    if (long < n * 0.25 || long > n - 6) return null;
+    const step = 2 * Math.PI / n; return { from: (from + 3) * step, span: (long - 6) * step }; // of the clean part
+  }
+  // Fills the disturbed part with the clean one, mirrored at both borders, so grooves and light go on without a seam
+  function clearUp(c, { from, span }) {
+    const size = c.width, x = c.getContext("2d", { willReadFrequently: true }), im = x.getImageData(0, 0, size, size), o = im.data, src = o.slice(), R = size / 2, full = 2 * Math.PI, gone = full - span;
+    const ease = v => { v = Math.min(1, Math.max(0, v)); return v * v * (3 - 2 * v); }, fold = v => { v %= 2 * span; return v > span ? 2 * span - v : v; };
+    const pixel = (a, r, z) => { const X = R + r * Math.cos(a) - 0.5, Y = R + r * Math.sin(a) - 0.5, i = Math.floor(X), j = Math.floor(Y), u = X - i, v = Y - j, g = (p, q) => src[(Math.min(size - 1, Math.max(0, q)) * size + Math.min(size - 1, Math.max(0, p))) * 4 + z];
+      return (g(i, j) * (1 - u) + g(i + 1, j) * u) * (1 - v) + (g(i, j + 1) * (1 - u) + g(i + 1, j + 1) * u) * v; };
+    // The plain color of the clean part of the label, for between its letters
+    const plain = [[], [], []]; for (let r = 0.1; r < 0.31; r += 0.01) for (let a = from; a < from + span; a += 0.05) { const p = [0, 1, 2].map(z => pixel(a, r * R, z)); if (Math.max(...p) - Math.min(...p) < 16) p.forEach((v, z) => plain[z].push(v)); }
+    const paper = plain[0].length > 60 && plain.map(l => l.sort((a, b) => a - b)[l.length >> 1]);
+    for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) {
+      const dx = i + 0.5 - R, dy = j + 0.5 - R, r = Math.hypot(dx, dy) / R, k = (j * size + i) * 4; if (r > 1 || r < 0.05 || !o[k + 3]) continue;
+      const past = ((Math.atan2(dy, dx) - from - span) % full + 2 * full) % full; if (past >= gone) continue; // from the end of the clean part
+      const soft = ease(Math.min(past, gone - past) / 0.05);
+      if (r > 0.345) { const m = ease((past / gone - 0.35) / 0.3); let v = [0, 1, 2].map(z => pixel(from + span - fold(past), r * R, z) * (1 - m) + pixel(from + fold(gone - past), r * R, z) * m);
+        if (paper && r < 0.39 && Math.max(...v) - Math.min(...v) > 14) v = paper; // letters at the rim of the label
+        for (let z = 0; z < 3; z++) o[k + z] = src[k + z] + (v[z] - src[k + z]) * soft; }
+      else if (paper) { const tone = Math.max(src[k], src[k + 1], src[k + 2]) - Math.min(src[k], src[k + 1], src[k + 2]), m = soft * (1 - ease((tone - 16) / 26)); for (let z = 0; z < 3; z++) o[k + z] = src[k + z] + (paper[z] - src[k + z]) * m; }
+    }
+    x.putImageData(im, 0, 0); return c;
+  }
   function mend(c, line) {
+    if (line.span) return clearUp(c, line);
     const size = c.width, turned = new OffscreenCanvas(size, size), t = turned.getContext("2d"), R = size / 2, x = c.getContext("2d");
     t.translate(size, size); t.rotate(Math.PI); t.drawImage(c, 0, 0); t.setTransform(1, 0, 0, 1, 0, 0);
     // Only behind the line, with a soft border
@@ -264,7 +297,7 @@
     for (let k = 0; k < o.length; k += 4) if (o[k + 3]) { bars[luma(k) | 0]++; n++; }
     // A flat photo gets slightly deeper blacks and lighter whites, the same for every pixel
     const at = q => { let t = 0; for (let v = 0; v < 256; v++) if ((t += bars[v]) >= n * q) return v; return 255; };
-    const low = at(0.01), high = at(0.99), dark = Math.min(14, Math.max(0, low - 14) * 0.5), gain = Math.min(1.1, Math.max(1, 240 / Math.max(1, high - dark)));
+    const low = at(0.01), high = at(0.99), dark = Math.min(14, Math.max(0, low - 14) * 0.5), gain = Math.min(line?.span ? 1.2 : 1.1, Math.max(1, 240 / Math.max(1, high - dark)));
     for (let k = 0; k < o.length; k += 4) if (o[k + 3]) {
       const e = b[k + 3] === 255 ? Math.max(-10, Math.min(10, 0.35 * (luma(k) - 0.3 * b[k] - 0.59 * b[k + 1] - 0.11 * b[k + 2]))) : 0;
       for (let z = 0; z < 3; z++) o[k + z] = (o[k + z] + e - dark) * gain;
@@ -274,6 +307,7 @@
   }
   // A quick look at a small preview, to know which photos are worth loading. Not strict: null only if it can't be a record.
   async function peek(blob, picture) {
+    if (picture === CLEAR) picture = false;
     const img = await createImageBitmap(blob), d = findDisc(img, 110); if (!d || d.outer < 0.6) return null;
     const w = img.width, near = { x: d.x / w, y: d.y / w, r: (d.a + d.b) / 2 / w };
     if (picture) return { score: d.outer * 2, near };
@@ -282,11 +316,13 @@
   }
   // Runs findDisc and cutDisc on one photo. px: how wide the record is in the photo. dark: black vinyl.
   async function examine(blob, picture, near) {
+    const glassy = picture === CLEAR; if (glassy) picture = false;
     const size = SIZE, img = await createImageBitmap(blob), good = d => d && (d.outer >= 0.84 || (d.outer >= 0.5 && d.inner >= 0.9)); let d = findDisc(img, 260, near); if (!good(d) && near) d = findDisc(img); if (!good(d)) throw new Error(`no whole record${d ? ` (edge ${d.outer.toFixed(2)}, label ${d.inner.toFixed(2)})` : ""}`);
     if (!d.ok) { d.lx = d.x; d.ly = d.y; } // no label to center on
     const c = cutDisc(img, d), x = c.getContext("2d"), px = Math.round(2 * Math.min(d.a, d.b)); let im = x.getImageData(0, 0, size, size), o = im.data, line = null;
     const hole = hasHole(o, size); let busy = busyness(c, size);
     if (!picture && hole >= 15 && d.inner >= 0.9 && d.outer < 0.95 && (line = sleeveLine(c, size, d.outer))) { mend(c, line); im = x.getImageData(0, 0, size, size); o = im.data; busy = busyness(c, size); }
+    if (glassy && !line && hole >= 15 && d.outer >= 0.95 && (line = showsThrough(c, size))) { mend(c, line); im = x.getImageData(0, 0, size, size); o = im.data; busy = busyness(c, size); }
     // No whole record, but its real label: that goes on black vinyl, which is drawn. px: as wide as the record would be.
     if (!picture && !line && !isRecord(d, busy, hole, picture, printed(o, size), 0)) {
       let e = d, cut = c; if (d.lx !== d.x || d.ly !== d.y) { e = { ...d, lx: d.x, ly: d.y }; cut = cutDisc(img, e); }
@@ -325,7 +361,7 @@
     while (idle.length && line.length) { const w = idle.pop(); w.job = line.shift(); if (!w.job.wanted()) { w.job.done(null); w.job = null; idle.push(w); continue; } w.postMessage([w.job.blob, w.job.small, w.job.picture, w.job.near]); }
   }
   try {
-    const code = `const SIZE=${SIZE},FULL=${FULL},document={createElement:()=>new OffscreenCanvas(1,1)};${findDisc};${cutDisc};${busyness};${hasHole};${printed};${isLabel};${pressCover};${isRecord};${sleeveLine};${mend};${finish};${peek};${examine};
+    const code = `const SIZE=${SIZE},FULL=${FULL},CLEAR="${CLEAR}",document={createElement:()=>new OffscreenCanvas(1,1)};${findDisc};${cutDisc};${busyness};${hasHole};${printed};${isLabel};${pressCover};${isRecord};${sleeveLine};${showsThrough};${clearUp};${mend};${finish};${peek};${examine};
       onmessage=async({data:[blob,small,picture,near]})=>{try{postMessage(await(small?peek:examine)(blob,picture,near))}catch(e){postMessage({no:e.message})}}`;
     const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
     for (let i = 0; i < Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 4) - 2)); i++) { const w = new Worker(url); idle.push(w);
@@ -350,6 +386,8 @@
   // Colored pressings come first: in the cover's colors, then the most owned. Black ones are for when no colored one has a usable photo.
   const COLORS = /\b(graphite|red|blue|green|yellow|orange|purple|violet|pink|white|cream|ivory|bone|gold|golden|silver|bronze|copper|gr[ae]y|smoke|clear|transparent|translucent|turquoise|teal|aqua|cyan|mint|olive|lime|amber|brown|tan|beige|magenta|lavender|lilac|maroon|burgundy|crimson|coral|peach|colou?red|(multi|tri|two|three|dual)[- ]?(colou?r|tone)(ed)?|marbled?|splatter|swirl|galaxy|tie-dye|glitter|glow|smoky|opaque)\b/i;
   const textOf = r => (r.formats || []).flatMap(f => [f.text, ...(f.descriptions || [])]).filter(Boolean).join(", ");
+  // What the photo check has to know about a pressing: whether the release says that it is a picture disc or plain clear vinyl
+  const look = text => isPicture(text) || (/\b(clear|transparent|crystal)\b/i.test(text || "") && !flair(text) && !/\b(black|red|blue|green|yellow|orange|purple|pink|gold|smoke|amber|brown|violet|teal)\b/i.test(text) && CLEAR);
   const isPicture = text => /\b(picture|pic)[ -]?dis[ck]\b|\bzoetrope\b/i.test(text || "");
   // How special a pressing looks: 3 a picture on the whole record, 2 several colors, 1 one color with a pattern, 0 one plain color
   const flair = text => { text = (text || "").replace(/([a-z]+ ?[/&+] ?)?[a-z]+ (labels?|sleeves?|stickers?|print|text|letter(s|ing)?|obi)\b/gi, ""); if (isPicture(text)) return 3;
@@ -436,7 +474,7 @@
   const lost = new Set(), unsure = new Set(); // releases with a photo that didn't load, and their albums
   // The records among a release's photos. The previews are looked at first, so only one or two photos have to be loaded.
   async function photosOf(id, rank, wanted, only, log = newLog()) {
-    const { step, count } = log, rel = await discogs("/releases/" + id, {}), got = [], picture = isPicture(textOf(rel)), colored = isColored(rel); step("release");
+    const { step, count } = log, rel = await discogs("/releases/" + id, {}), got = [], picture = look(textOf(rel)), colored = isColored(rel); step("release");
     let photos = (rel.images || []).slice(0, 20).map((m, n) => ({ ...m, n, score: 0 })).filter(m => m.uri && (only === undefined || m.n === only)), spare = [], sure = 0; const judged = new Set();
     const fine = o => !o.dark && !o.wrong && o.px >= SHARP;
     const seen = { format: textOf(rel) || "plain", all: photos.length, photos: [] }; log.looked.set(id, seen);
@@ -552,9 +590,9 @@
         for (const m of photos) {
           if (!alive()) return;
           let file = `${base}mbid-${r.id}-${m.id}_thumb1200.jpg`; const photo = await download(file).catch(() => download(file = file.replace("_thumb1200", ""))); // older ones have no copy of that size
-          const o = await inspect(photo, 20 + i, alive, isPicture(r.disambiguation)); if (!o || (o.drawn && tint(r))) continue;
+          const o = await inspect(photo, 20 + i, alive, look(r.disambiguation)); if (!o || (o.drawn && tint(r))) continue;
           suits(o, cover);
-          onPhoto({ ...await archived(o, 20 + i, file, isPicture(r.disambiguation)), flair: tint(r) ? flair(r.disambiguation) : 0, far: tint(r) ? off(r) % 10 : 3 });
+          onPhoto({ ...await archived(o, 20 + i, file, look(r.disambiguation)), flair: tint(r) ? flair(r.disambiguation) : 0, far: tint(r) ? off(r) % 10 : 3 });
           if (!o.dark && !o.wrong && o.px > SHARP) return; // the other side looks the same
         }
       } catch {}
@@ -598,7 +636,7 @@
   const searches = new Map();
   // Nothing was found, but not everything answered: that is no reason to remember that there is no photo
   const doubtful = s => unanswered.has(s.id) || unsure.has(s.id);
-  const keptAs = id => (ls.get("token") ? "dg12:" : "ca12:") + id;
+  const keptAs = id => (ls.get("token") ? "dg13:" : "ca13:") + id;
   function lookUp(s) {
     let q = searches.get(s.id); if (q) return q;
     s.log = newLog(); q = { stop: false, log: s.log }; searches.set(s.id, q);
