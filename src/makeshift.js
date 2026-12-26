@@ -118,7 +118,7 @@
       for (const g of gaps) { const e = Math.abs(r - g) * R; if (e < 3) shade -= (0.13 - 0.043 * e) * flat; }
       shade -= 0.1 * step(0.985, 1, r) + 0.07 * (1 - step(0, 1.6, Math.abs(r - 0.972) * R)) + 0.08 * (1 - step(0.33, 0.352, r));
       // Light on the grooves, in two soft fans
-      const ang = Math.atan2(dy, dx), fan = Math.max(0, Math.cos(2 * (ang + 0.75))) ** 10 * grooved * (0.6 + 8 * Math.abs(rings[w])), shine = (pale ? 16 : 24) * fan * flat;
+      const ang = Math.atan2(dy, dx), black = design === "label", fan = black ? (0.75 * Math.max(0, Math.cos(2 * (ang + 0.75))) ** 5 + 0.3 * Math.max(0, Math.cos(2 * (ang - 0.5))) ** 14 + 0.05) * grooved * (0.55 + 9 * Math.abs(rings[w])) : Math.max(0, Math.cos(2 * (ang + 0.75))) ** 10 * grooved * (0.6 + 8 * Math.abs(rings[w])), shine = (black ? 62 : pale ? 16 : 24) * fan * flat;
       o[k] = p0 * shade + shine; o[k + 1] = p1 * shade + shine; o[k + 2] = p2 * shade + shine; o[k + 3] = 255 * Math.min(1, Math.max(0, (1.002 - r) * R));
     }
     x.putImageData(im, 0, 0);

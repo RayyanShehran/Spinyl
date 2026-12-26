@@ -87,6 +87,8 @@ Hover over the record and open the **…** menu, or press **Alt+V** anywhere in 
 
 Records in the cover's colors come first. Among those, picture discs come before splatter and mixed colors, then marbled, then plain colors. Records in other colors come next, then black ones with a label in color.
 
+Many black records are only photographed as close-ups of their paper label. Then the real label is shown on drawn black vinyl, and the … menu says so. A photo of the whole record always comes first.
+
 If no photo of the real record can be found, you get a **makeshift record**: a marbled, splatter or picture disc design made from the album cover. The same happens when all the real records found are plain black with a black, white or grey label, when they are picture discs with another picture than the cover's, or when the cover is one strong color and they all have other colors. The … menu says when a record is made up, and **Show the real record** switches to the real one.
 
 ## Update

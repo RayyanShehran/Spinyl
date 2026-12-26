@@ -202,10 +202,20 @@
     const wide = ring(28, 42); return wide > 16 && wide > hole ? 0 : hole;
   }
   // Paper labels have print on them. The clear hub of a CD, which can look like a label too, is one even color.
-  function printed(o, size) {
+  function printed(o, size, to = 0.27) {
     let n = 0, sum = 0, sq = 0;
-    for (let r = 0.08; r < 0.27; r += 0.01) for (let k = 0; k < 90; k++) { const a = k / 45 * Math.PI, i = (Math.round(size / 2 * (1 + r * Math.sin(a))) * size + Math.round(size / 2 * (1 + r * Math.cos(a)))) * 4, v = 0.3 * o[i] + 0.59 * o[i + 1] + 0.11 * o[i + 2]; n++; sum += v; sq += v * v; }
+    for (let r = 0.3 * to; r < to; r += to / 27) for (let k = 0; k < 90; k++) { const a = k / 45 * Math.PI, i = (Math.round(size / 2 * (1 + r * Math.sin(a))) * size + Math.round(size / 2 * (1 + r * Math.cos(a)))) * 4, v = 0.3 * o[i] + 0.59 * o[i + 1] + 0.11 * o[i + 2]; n++; sum += v; sq += v * v; }
     return Math.sqrt(Math.max(0, sq / n - (sum / n) ** 2)) > 7;
+  }
+  // Whether the cut-out is only the paper label, taken from close by: a sharp round edge, print, and the hole at the size it has there.
+  // The hub of a CD is much larger. Returns how clear the hole is, or 0.
+  function isLabel(o, size, d) {
+    if (d.outer < 0.93 || !printed(o, size, 0.85)) return 0;
+    const n = 40, u = size / 900; let best = 0, wide = 0;
+    const edge = (dx, dy, r) => { const s = []; for (let k = 0; k < n; k++) { const a = k / n * 2 * Math.PI, c = Math.cos(a), q = Math.sin(a), at = (R, z) => o[(Math.round(size / 2 + (dy + R * q) * u) * size + Math.round(size / 2 + (dx + R * c) * u)) * 4 + z];
+      let m = 0; for (let z = 0; z < 3; z++) { const v = at(r + 3, z) - at(r - 3, z); if (Math.abs(v) > Math.abs(m)) m = v; } s.push(m); } s.sort((a, b) => a - b); return Math.max(s[8], -s[n - 9]); };
+    for (let dy = -24; dy <= 24; dy += 4) for (let dx = -24; dx <= 24; dx += 4) { for (let r = 22; r <= 42; r += 2) best = Math.max(best, edge(dx, dy, r)); for (let r = 52; r <= 170; r += 6) wide = Math.max(wide, edge(dx, dy, r)); }
+    return best >= 14 && best > wide * 0.8 ? best : 0;
   }
   // d: what findDisc found, hole: whether the cut-out shows one. When in doubt it is no, as a wrong picture is worse than none.
   function isRecord(d, busy, hole, picture, print, centered) {
@@ -213,6 +223,7 @@
     if (hole >= 15 && ((d.outer >= 0.64 && d.inner >= 0.97) || (d.outer >= 0.57 && d.inner >= 0.98))) return true;
     if (!hole) return !!print && d.ok && d.outer >= 0.85 && d.inner >= 0.9 && busy < 0.12; // a dark hole in a dark label can't be seen
     return (d.ok && d.outer >= 0.85 && busy < 0.2) // quiet vinyl around a label
+      || (d.outer >= 0.97 && hole >= 30 && d.inner >= 0.6 && busy < 0.1) // clear vinyl with a clear label, where the edge of the label is weak
       || (d.outer >= 0.84 && d.inner >= 0.9) // splatter: busy, but with a sharp edge and a sharp label
       || (picture && d.outer >= 0.97 && centered); // a picture disc has no label, so only where the release says it is one
   }
@@ -266,7 +277,8 @@
     const img = await createImageBitmap(blob), d = findDisc(img, 110); if (!d || d.outer < 0.6) return null;
     const w = img.width, near = { x: d.x / w, y: d.y / w, r: (d.a + d.b) / 2 / w };
     if (picture) return { score: d.outer * 2, near };
-    return d.inner < 0.55 ? null : { score: d.score - Math.min(0.6, 2 * busyness(cutDisc(img, d, 200), 200)), near };
+    if (d.inner < 0.55) return d.outer >= 0.93 ? { score: 0.2, near: null } : null; // it can be a close-up of the label
+    return { score: d.score - Math.min(0.6, 2 * busyness(cutDisc(img, d, 200), 200)), near };
   }
   // Runs findDisc and cutDisc on one photo. px: how wide the record is in the photo. dark: black vinyl.
   async function examine(blob, picture, near) {
@@ -275,6 +287,16 @@
     const c = cutDisc(img, d), x = c.getContext("2d"), px = Math.round(2 * Math.min(d.a, d.b)); let im = x.getImageData(0, 0, size, size), o = im.data, line = null;
     const hole = hasHole(o, size); let busy = busyness(c, size);
     if (!picture && hole >= 15 && d.inner >= 0.9 && d.outer < 0.95 && (line = sleeveLine(c, size, d.outer))) { mend(c, line); im = x.getImageData(0, 0, size, size); o = im.data; busy = busyness(c, size); }
+    // No whole record, but its real label: that goes on black vinyl, which is drawn. px: as wide as the record would be.
+    if (!picture && !line && !isRecord(d, busy, hole, picture, printed(o, size), 0)) {
+      let e = d, cut = c; if (d.lx !== d.x || d.ly !== d.y) { e = { ...d, lx: d.x, ly: d.y }; cut = cutDisc(img, e); }
+      const p = cut.getContext("2d").getImageData(0, 0, size, size).data, wide = Math.round(px / 0.331);
+      if (wide >= 400 && isLabel(p, size, e)) {
+        let all = 0, vivid = 0; for (let j = 0; j < size; j += 9) for (let i = 0; i < size; i += 9) { const r = Math.hypot(i - size / 2, j - size / 2) / (size / 2), k = (j * size + i) * 4; if (r < 0.15 || r > 0.9) continue; all++; if (Math.max(p[k], p[k + 1], p[k + 2]) - Math.min(p[k], p[k + 1], p[k + 2]) > 70) vivid++; }
+        const black = [25, 25, 27], out = pressCover(cut, { base: black, inks: [black] }, "label", 0, 7, FULL);
+        return { image: await out.convertToBlob({ type: "image/webp", quality: 0.94 }), score: d.score, clear: 0, px: Math.min(FULL, wide), dark: true, drawn: true, label: vivid > 0.4 * all, seen: new Uint8ClampedArray([25, 25, 27, 255]) };
+      }
+    }
     if (!(line && busy < 0.2) && !isRecord(d, busy, hole, picture, printed(o, size), hasHole(o, size, false))) throw new Error(`${d.outer < 0.84 ? "no whole record" : hole ? "not vinyl" : "no hole"} (edge ${d.outer.toFixed(2)}, label ${d.inner.toFixed(2)}, detail ${busy.toFixed(2)}, hole ${Math.round(hole)})`);
     let n = 0, light = 0, color = 0;
     for (let j = 0; j < size; j += 6) for (let i = 0; i < size; i += 6) {
@@ -303,7 +325,7 @@
     while (idle.length && line.length) { const w = idle.pop(); w.job = line.shift(); if (!w.job.wanted()) { w.job.done(null); w.job = null; idle.push(w); continue; } w.postMessage([w.job.blob, w.job.small, w.job.picture, w.job.near]); }
   }
   try {
-    const code = `const SIZE=${SIZE},FULL=${FULL},document={createElement:()=>new OffscreenCanvas(1,1)};${findDisc};${cutDisc};${busyness};${hasHole};${printed};${isRecord};${sleeveLine};${mend};${finish};${peek};${examine};
+    const code = `const SIZE=${SIZE},FULL=${FULL},document={createElement:()=>new OffscreenCanvas(1,1)};${findDisc};${cutDisc};${busyness};${hasHole};${printed};${isLabel};${pressCover};${isRecord};${sleeveLine};${mend};${finish};${peek};${examine};
       onmessage=async({data:[blob,small,picture,near]})=>{try{postMessage(await(small?peek:examine)(blob,picture,near))}catch(e){postMessage({no:e.message})}}`;
     const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
     for (let i = 0; i < Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 4) - 2)); i++) { const w = new Worker(url); idle.push(w);
@@ -398,10 +420,10 @@
   const suits = (o, cover) => { o.off = unlike(o.seen, cover); o.wrong = !!o.face && !pictureFits(o.face, o.seen, cover); delete o.face; delete o.seen; return o; };
   const SMALL = 230; // a record this few pixels wide looks bad on screen
   const SHARP = 400;
-  const kind = o => o.px < SMALL ? 2 : o.wrong ? 1.5 : o.dark ? (o.label ? 0.9 : 1) : 0;
+  const kind = o => o.px < SMALL ? 2 : o.wrong ? 1.5 : o.dark ? (o.label ? 0.9 : 1) + (o.drawn ? 0.05 : 0) : 0;
   // Real pixels across the record, in steps: 3 is about the best Discogs gives, as its photos are 600 pixels at most, 4 is for the archive's
   const size = o => Math.min(4, o.px / 150 | 0);
-  // In color before black, black with a label in color before the rest, then picture discs with other pictures. The cover's colors before others, sharp before soft, then the more special record, the larger photo and the most popular pressing
+  // In color before black, a photo of the whole record before a real label on drawn vinyl, black with a label in color before the rest, then picture discs with other pictures. The cover's colors before others, sharp before soft, then the more special record, the larger photo and the most popular pressing
   const order = (a, b) => kind(a) - kind(b) || !!a.off - !!b.off || (b.px >= SHARP) - (a.px >= SHARP) || (b.flair || 0) - (a.flair || 0) || size(b) - size(a) || a.rank - b.rank || b.score + b.px / 600 - a.score - a.px / 600;
   // How long the steps of the last search took, for the problem report
   // Each search has its own log, as the one for the next album can run at the same time
@@ -414,7 +436,7 @@
   const lost = new Set(), unsure = new Set(); // releases with a photo that didn't load, and their albums
   // The records among a release's photos. The previews are looked at first, so only one or two photos have to be loaded.
   async function photosOf(id, rank, wanted, only, log = newLog()) {
-    const { step, count } = log, rel = await discogs("/releases/" + id, {}), got = [], picture = isPicture(textOf(rel)); step("release");
+    const { step, count } = log, rel = await discogs("/releases/" + id, {}), got = [], picture = isPicture(textOf(rel)), colored = isColored(rel); step("release");
     let photos = (rel.images || []).slice(0, 20).map((m, n) => ({ ...m, n, score: 0 })).filter(m => m.uri && (only === undefined || m.n === only)), spare = [], sure = 0; const judged = new Set();
     const fine = o => !o.dark && !o.wrong && o.px >= SHARP;
     const seen = { format: textOf(rel) || "plain", all: photos.length, photos: [] }; log.looked.set(id, seen);
@@ -430,14 +452,16 @@
       for (let i = 1; i < photos.length; i++) if (photos[i].n < photos[i - 1].n && photos[i - 1].score - photos[i].score < FIRST_SIDE) [photos[i - 1], photos[i]] = [photos[i], photos[i - 1]];
       // A preview can cut a record off or be too coarse. Where no other photo shows one, those are looked at after all, wide and tall ones first.
       photos = photos.slice(0, 8); sure = photos.length;
-      photos = [...photos, ...spare.sort((a, b) => square(a) - square(b) || a.n - b.n).slice(0, 6)]; }
+      photos = [...photos, ...spare.sort((a, b) => square(a) - square(b) || a.n - b.n).slice(0, 10)]; }
     step("previews checked");
-    for (let i = 0; i < photos.length && wanted() && !(got.length && i >= sure && only === undefined); i += 2) {
+    for (let i = 0; i < photos.length && wanted() && !(got.some(o => !o.drawn) && i >= sure && only === undefined); i += 2) {
       let enough; const good = new Promise(r => enough = r);
       await Promise.race([good, Promise.all(photos.slice(i, i + 2).map(async m => { judged.add(m.n); try {
-        let file; try { file = await download(m.uri); } catch { count("not loaded"); lost.add(rel.id); return; } step("photo loaded"); const o = await inspect(file, rank, wanted, picture, m.near, false, why => { count(why.split(" (")[0]); seen.photos.push(`${m.n + 1} ${why}`); log.keep?.(file, `${m.n + 1} ${why.replace(/[a-z]+ (?=\d)/g, m => m[0])}`, 1); }); if (!o) return; step("record found"); seen.photos.push(`${m.n + 1} ${o.dark ? "BLACK" : "OK"} ${o.px}px`); log.keep?.(file, `${id} ${m.n + 1} ${o.px}px`, 2);
+        let file; try { file = await download(m.uri); } catch { count("not loaded"); lost.add(rel.id); return; } step("photo loaded"); const o = await inspect(file, rank, wanted, picture, m.near, false, why => { count(why.split(" (")[0]); seen.photos.push(`${m.n + 1} ${why}`); log.keep?.(file, `${m.n + 1} ${why.replace(/[a-z]+ (?=\d)/g, m => m[0])}`, 1); }); if (!o) return;
+        // Vinyl in color can't be told from its label
+        if (o.drawn && colored) { count("only the label"); seen.photos.push(`${m.n + 1} only the label`); return; } step("record found"); seen.photos.push(`${m.n + 1} ${o.drawn ? "LABEL ON BLACK" : o.dark ? "BLACK" : "OK"} ${o.px}px`); log.keep?.(file, `${id} ${m.n + 1} ${o.px}px`, 2);
         if (log.cover) suits(o, log.cover); if (o.wrong) seen.photos.push(`${m.n + 1} picture doesn't match the cover`);
-        got.push({ url: await asText(o.image), score: o.score + o.clear, px: o.px, dark: o.dark, label: o.label, off: o.off, wrong: o.wrong, rank, link: rel.uri, from: [id, m.n] });
+        got.push({ url: await asText(o.image), score: o.score + o.clear, px: o.px, dark: o.dark, label: o.label, drawn: o.drawn, off: o.off, wrong: o.wrong, rank, link: rel.uri, from: [id, m.n] });
         if (fine(o)) m === photos[i] ? enough() : setTimeout(enough, 2500); // not whichever loads first, or the choice would change from day to day
       } catch (e) { count(`failed: ${String(e?.message || e).slice(0, 60)}`); } }))]);
       const lead = got.find(o => o.from[1] === photos[i].n && fine(o)); if (lead) lead.score += 2;
@@ -478,7 +502,7 @@
     const best = () => {
       for (let i = 0; i < hits.length; i++) { const r = results[i]; if (!r) return null;
         if (i === colored.length) { const o = results.slice(0, i).flat().filter(o => kind(o) === 0).sort(order)[0]; if (o) return o; } // in color, but not the cover's
-        const o = r[0]; if (o && (i < colored.length ? kind(o) === 0 && !o.off : kind(o) <= 1)) return o; }
+        const o = r[0]; if (o && (i < colored.length ? kind(o) === 0 && !o.off : kind(o) <= 1 && !o.drawn)) return o; }
       return results.flat().sort(order)[0] || null;
     };
     let hurry = 0; // once a good one is known, more popular ones get a moment to catch up
@@ -486,7 +510,7 @@
     const check = async i => {
       const special = isColored(hits[i]) ? flair(textOf(hits[i])) : -1, larger = () => first && size(first) < 3 && special >= first.flair;
       if (first && !larger()) return;
-      if (i >= colored.length + 4 && results.some(r => r?.length)) { results[i] = []; if (!first && (first = best()) && alive()) onFirst([first]); return; } // the rest is only for albums without any
+      if (i >= colored.length + 4 && results.some(r => r?.some(o => !o.drawn))) { results[i] = []; if (!first && (first = best()) && alive()) onFirst([first]); return; } // the rest is only for albums without any
       const photos = await photosOf(hits[i].id, i, () => alive() && (!first || i <= first.rank || larger()), undefined, song.log); for (const o of photos) { o.flair = special; o.far = taste(textOf(hits[i]), cover) % 10; } results[i] = photos.sort(order);
       if (!first && (first = best()) && alive()) onFirst([first]);
       if (photos[0]) settleSoon(photos[0]);
@@ -503,7 +527,7 @@
   // ---------- Cover Art Archive ----------
   // Needs no token. MusicBrainz knows the pressings, the archive has their photos, often sharper than those on Discogs.
   // It doesn't say how popular a pressing is, so its photos rank after the Discogs ones that are as good.
-  const archived = async (o, rank, file, picture) => ({ url: await asText(o.image), score: o.score + o.clear, px: o.px, dark: o.dark, label: o.label, off: o.off, wrong: o.wrong, rank, archive: true, from: ["archive", file, picture] });
+  const archived = async (o, rank, file, picture) => ({ url: await asText(o.image), score: o.score + o.clear, px: o.px, dark: o.dark, label: o.label, drawn: o.drawn, off: o.off, wrong: o.wrong, rank, archive: true, from: ["archive", file, picture] });
   const unanswered = new Set(); // albums it was too busy for: look again next time instead of settling on a smaller photo
   async function searchArchive(song, alive, art, onPhoto) {
     const quote = t => `"${t.replace(/[\\"]/g, "\\$&")}"`, album = clean(song.album);
@@ -520,14 +544,15 @@
     const tint = r => isColored({ formats: [{ text: r.disambiguation }] });
     const cover = await art, off = r => tint(r) ? taste(r.disambiguation, cover) : 99;
     const hits = (found?.releases || []).filter(r => { const t = plain(r.title || ""); return t.includes(plain(album)) && sameAlbum(t + " " + plain((r.disambiguation || "") + " " + (r["release-group"]?.title || "")), plain(album)); }).sort((a, b) => off(a) - off(b)).slice(0, 16);
+    const mixed = m => m.types.some(t => t === "Front" || t === "Back"); // the record and its sleeve in one photo
     await Promise.all(hits.map(async (r, i) => {
       try {
         const base = `https://archive.org/cors/mbid-${r.id}/`, a = await fetch(base + "index.json", { signal: AbortSignal.timeout(9000) }); if (!a.ok) return;
-        const photos = (await a.json()).images.filter(m => m.types.includes("Medium") && !m.types.some(t => t === "Front" || t === "Back")).slice(0, 4);
+        const photos = (await a.json()).images.filter(m => m.types.includes("Medium")).sort((a, b) => mixed(a) - mixed(b)).slice(0, 4);
         for (const m of photos) {
           if (!alive()) return;
           let file = `${base}mbid-${r.id}-${m.id}_thumb1200.jpg`; const photo = await download(file).catch(() => download(file = file.replace("_thumb1200", ""))); // older ones have no copy of that size
-          const o = await inspect(photo, 20 + i, alive, isPicture(r.disambiguation)); if (!o) continue;
+          const o = await inspect(photo, 20 + i, alive, isPicture(r.disambiguation)); if (!o || (o.drawn && tint(r))) continue;
           suits(o, cover);
           onPhoto({ ...await archived(o, 20 + i, file, isPicture(r.disambiguation)), flair: tint(r) ? flair(r.disambiguation) : 0, far: tint(r) ? off(r) % 10 : 3 });
           if (!o.dark && !o.wrong && o.px > SHARP) return; // the other side looks the same
@@ -573,7 +598,7 @@
   const searches = new Map();
   // Nothing was found, but not everything answered: that is no reason to remember that there is no photo
   const doubtful = s => unanswered.has(s.id) || unsure.has(s.id);
-  const keptAs = id => (ls.get("token") ? "dg11:" : "ca11:") + id;
+  const keptAs = id => (ls.get("token") ? "dg12:" : "ca12:") + id;
   function lookUp(s) {
     let q = searches.get(s.id); if (q) return q;
     s.log = newLog(); q = { stop: false, log: s.log }; searches.set(s.id, q);
@@ -709,7 +734,7 @@
       for (const g of gaps) { const e = Math.abs(r - g) * R; if (e < 3) shade -= (0.13 - 0.043 * e) * flat; }
       shade -= 0.1 * step(0.985, 1, r) + 0.07 * (1 - step(0, 1.6, Math.abs(r - 0.972) * R)) + 0.08 * (1 - step(0.33, 0.352, r));
       // Light on the grooves, in two soft fans
-      const ang = Math.atan2(dy, dx), fan = Math.max(0, Math.cos(2 * (ang + 0.75))) ** 10 * grooved * (0.6 + 8 * Math.abs(rings[w])), shine = (pale ? 16 : 24) * fan * flat;
+      const ang = Math.atan2(dy, dx), black = design === "label", fan = black ? (0.75 * Math.max(0, Math.cos(2 * (ang + 0.75))) ** 5 + 0.3 * Math.max(0, Math.cos(2 * (ang - 0.5))) ** 14 + 0.05) * grooved * (0.55 + 9 * Math.abs(rings[w])) : Math.max(0, Math.cos(2 * (ang + 0.75))) ** 10 * grooved * (0.6 + 8 * Math.abs(rings[w])), shine = (black ? 62 : pale ? 16 : 24) * fan * flat;
       o[k] = p0 * shade + shine; o[k + 1] = p1 * shade + shine; o[k + 2] = p2 * shade + shine; o[k + 3] = 255 * Math.min(1, Math.max(0, (1.002 - r) * R));
     }
     x.putImageData(im, 0, 0);
@@ -771,7 +796,7 @@
       if (!ui.isOn()) { check = null; return; }
       if (!failed && (list.length || !doubtful(a))) save(keptAs(a.id), { at: Date.now(), list });
       const o = list[0];
-      mine.lines.push(`${a.artist} | ${a.album}: ${failed ? `failed (${failed})` : o ? `${o.from.join(" photo ")} ${o.px}px${o.dark ? " black" : ""}${o.wrong ? " other picture" : ""}${o.off ? " other color" : ""}` : "NO PHOTO"}${doubtful(a) ? ", not everything loaded" : ""} (${summary(log)})`
+      mine.lines.push(`${a.artist} | ${a.album}: ${failed ? `failed (${failed})` : o ? `${o.from.join(" photo ")} ${o.px}px${o.dark ? " black" : ""}${o.drawn ? " (real label, drawn vinyl)" : ""}${o.wrong ? " other picture" : ""}${o.off ? " other color" : ""}` : "NO PHOTO"}${doubtful(a) ? ", not everything loaded" : ""} (${summary(log)})`
         + (o && !kind(o) ? "" : [...log.looked].map(([id, r]) => `\n  ${id} [${r.format.slice(0, 60)}] ${r.all} photos: ${r.photos.join(", ") || "-"}`).join("")));
       if (!o || kind(o)) { row.thumbs = await Promise.all(row.thumbs.sort((x, y) => y.good - x.good).slice(0, 24).map(async t => ({ ...t, blob: null, img: await small(t.blob) }))); mine.rows.push(row); }
       mine.done++;
@@ -815,7 +840,7 @@
   const showNone = why => { note = why; text(); };
 
   // What became of the last albums, for the problem report
-  const remember = (s, list, log, failed) => { const o = list[0], line = `${s.artist} | ${s.album}: ${o ? `${o.archive ? "archive" : "Discogs"} ${o.px}px${o.dark ? ` black${o.label ? ", label in color" : ""}` : ""}${o.wrong ? " other picture" : ""}${o.off ? " other color" : ""}` : failed || (log.tried.pressings === 0 && !log.tried.releases ? "no vinyl found on Discogs" : "no photo")} (${summary(log)})`;
+  const remember = (s, list, log, failed) => { const o = list[0], line = `${s.artist} | ${s.album}: ${o ? `${o.archive ? "archive" : "Discogs"} ${o.px}px${o.dark ? ` black${o.label ? ", label in color" : ""}${o.drawn ? ", drawn around the real label" : ""}` : ""}${o.wrong ? " other picture" : ""}${o.off ? " other color" : ""}` : failed || (log.tried.pressings === 0 && !log.tried.releases ? "no vinyl found on Discogs" : "no photo")} (${summary(log)})`;
     try { ls.set("log", JSON.stringify([line, ...JSON.parse(ls.get("log") || "[]").filter(l => !l.startsWith(`${s.artist} | ${s.album}: `))].slice(0, 40))); } catch {} };
   const again = new Set(); // albums that got a second try
   // No real photo: a record designed from the cover, and the menu says that it is one
@@ -861,7 +886,7 @@
     if (!ui.isShown()) { song = null; return; } // don't search while hidden
     showNone("Looking for the real record…");
     try {
-      const q = lookUp(s); lastLog = q.log; let found = false;
+      const q = lookUp(s); lastLog = Object.assign(q.log, { of: `${s.artist} | ${s.album}` }); let found = false;
       // A long search shows the makeshift record meanwhile. A real one replaces it.
       setTimeout(() => { if (!found && alive() && !choices.length) showMade(s, () => alive() && !found); }, MEANWHILE);
       const first = await q.first; found = true; q.log.step(first ? "shown" : "nothing found"); if (!alive()) return;
@@ -2581,9 +2606,9 @@ function createRealVinylUI(engine) {
     expect: on => { soon = { on, until: performance.now() + 800 }; },
     getTimes: () => `${(lastLog?.took || []).map(t => t.join(" ")).join(", ") || "-"}${Object.values(servers).some(n => n <= -3) ? ", photos through the proxy" : ""}`,
     getHistory: () => JSON.parse(ls.get("log") || "[]").join("\n  ") || "none yet",
-    getSearch: () => `${song ? `${song.artist} | ${song.album}` : "-"}: ${lastLog && summary(lastLog) || "nothing new looked up"}${[...(lastLog?.looked || [])].map(([id, r]) => `\n  ${id} [${r.format.slice(0, 70)}] ${r.all} photos: ${r.photos.join(", ") || "none looks like a record"}`).join("")}\n  shown: ${choices[pick]?.from?.join(" photo ") || choices[pick]?.made || "-"}`,
+    getSearch: () => `${lastLog?.of || "-"}: ${lastLog && summary(lastLog) || "nothing new looked up"}${[...(lastLog?.looked || [])].map(([id, r]) => `\n  ${id} [${r.format.slice(0, 70)}] ${r.all} photos: ${r.photos.join(", ") || "none looks like a record"}`).join("")}\n  shown: ${choices[pick]?.from?.join(" photo ") || choices[pick]?.made || "-"}`,
     getState: () => { const c = choices[pick], real = choices.find(o => !o.made); return {
-      source: c?.url ? (c.own ? "own" : c.made ? "made" : c.archive ? "archive" : "discogs") : "none", discogsUrl: discogsLink(c), note: c?.made ? (real ? `A real record was found${real.wrong ? ", but only with a picture that isn't the cover's" : real.dark ? " in black" : ", but in colors that don't match the cover"}. This one is a made-up design from the cover.` : "This record is a made-up design from the album cover. " + nothing()) : c ? "" : note,
+      source: c?.url ? (c.own ? "own" : c.made ? "made" : c.archive ? "archive" : "discogs") : "none", discogsUrl: discogsLink(c), note: c?.made ? (real ? `A real record was found${real.wrong ? ", but only with a picture that isn't the cover's" : real.dark ? " in black" : ", but in colors that don't match the cover"}. This one is a made-up design from the cover.` : "This record is a made-up design from the album cover. " + nothing()) : c?.drawn ? "The label is a photo of the real one. The black vinyl around it is drawn, because no good photo of the whole record was found." : c ? "" : note,
       canTryAnother: choices.filter(o => !o.made).length > (c?.made ? 0 : 1), black: !!real?.dark, real: !!real, px: c?.px, find: song && `https://www.google.com/search?${new URLSearchParams({ q: `${song.artist} ${clean(song.album)} vinyl record disc`, udm: 2, tbs: "isz:l" })}`, crackle: crackOn, hasToken: !!ls.get("token") }; },
     onShown: () => update(!song),
     // Switched off or on in the menu

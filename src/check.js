@@ -24,7 +24,7 @@
       if (!ui.isOn()) { check = null; return; }
       if (!failed && (list.length || !doubtful(a))) save(keptAs(a.id), { at: Date.now(), list });
       const o = list[0];
-      mine.lines.push(`${a.artist} | ${a.album}: ${failed ? `failed (${failed})` : o ? `${o.from.join(" photo ")} ${o.px}px${o.dark ? " black" : ""}${o.wrong ? " other picture" : ""}${o.off ? " other color" : ""}` : "NO PHOTO"}${doubtful(a) ? ", not everything loaded" : ""} (${summary(log)})`
+      mine.lines.push(`${a.artist} | ${a.album}: ${failed ? `failed (${failed})` : o ? `${o.from.join(" photo ")} ${o.px}px${o.dark ? " black" : ""}${o.drawn ? " (real label, drawn vinyl)" : ""}${o.wrong ? " other picture" : ""}${o.off ? " other color" : ""}` : "NO PHOTO"}${doubtful(a) ? ", not everything loaded" : ""} (${summary(log)})`
         + (o && !kind(o) ? "" : [...log.looked].map(([id, r]) => `\n  ${id} [${r.format.slice(0, 60)}] ${r.all} photos: ${r.photos.join(", ") || "-"}`).join("")));
       if (!o || kind(o)) { row.thumbs = await Promise.all(row.thumbs.sort((x, y) => y.good - x.good).slice(0, 24).map(async t => ({ ...t, blob: null, img: await small(t.blob) }))); mine.rows.push(row); }
       mine.done++;
