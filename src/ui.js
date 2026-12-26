@@ -2152,6 +2152,8 @@ function createRealVinylUI(engine) {
   }
 
   /* What the add-on sees of Spotify's page, for finding out why a cover isn't recognised. No token, no account data. */
+  let songs = 0;
+  Spicetify.Player.addEventListener("songchange", () => songs++);
   function report() {
     const track = rvCurrentTrack();
     const path = (el) => {
@@ -2166,7 +2168,7 @@ function createRealVinylUI(engine) {
     };
     const big = [...document.querySelectorAll("img, video, canvas, [style*='background-image']")].filter((el) => !el.closest(".rv-overlay, .rv-bg") && el.offsetWidth >= 100);
     return [
-      `Real Vinyl report, window ${innerWidth}x${innerHeight}`,
+      `Real Vinyl ${engine.getVersion()} report, window ${innerWidth}x${innerHeight}, open for ${Math.round(performance.now() / 60000)} min, ${songs} song changes, vinyl ${vinylOn ? "on" : "off"}`,
       navigator.userAgent,
       `mounted: ${mounted ? mounted.surface : "no"}, record: ${engine.getState().source}, token saved: ${engine.getState().hasToken}, background: ${tintOn}/${!!undoTint}, cover colors read: ${artRead}`,
       `problems: ${problems.join("; ") || "none"}`,

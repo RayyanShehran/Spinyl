@@ -7,6 +7,7 @@
   if (!S || !S.Player || !S.Player.data || !S.Platform || !document.body) { setTimeout(realVinyl, 300); return; }
   if (window.__realVinyl) return;
 
+  const VERSION = "13d9f2a";
   const KEY = "real-vinyl:", SIZE = 900, FULL = 1080, SIX_HOURS = 6 * 3600e3;
   const ls = { get: k => { try { return localStorage.getItem(KEY + k); } catch { return null; } },
                set: (k, v) => { try { localStorage.setItem(KEY + k, v); } catch {} } };
@@ -3359,6 +3360,8 @@ function createRealVinylUI(engine) {
   }
 
   /* What the add-on sees of Spotify's page, for finding out why a cover isn't recognised. No token, no account data. */
+  let songs = 0;
+  Spicetify.Player.addEventListener("songchange", () => songs++);
   function report() {
     const track = rvCurrentTrack();
     const path = (el) => {
@@ -3373,7 +3376,7 @@ function createRealVinylUI(engine) {
     };
     const big = [...document.querySelectorAll("img, video, canvas, [style*='background-image']")].filter((el) => !el.closest(".rv-overlay, .rv-bg") && el.offsetWidth >= 100);
     return [
-      `Real Vinyl report, window ${innerWidth}x${innerHeight}`,
+      `Real Vinyl ${engine.getVersion()} report, window ${innerWidth}x${innerHeight}, open for ${Math.round(performance.now() / 60000)} min, ${songs} song changes, vinyl ${vinylOn ? "on" : "off"}`,
       navigator.userAgent,
       `mounted: ${mounted ? mounted.surface : "no"}, record: ${engine.getState().source}, token saved: ${engine.getState().hasToken}, background: ${tintOn}/${!!undoTint}, cover colors read: ${artRead}`,
       `problems: ${problems.join("; ") || "none"}`,
@@ -3544,8 +3547,9 @@ function createRealVinylUI(engine) {
     setDesign: made => { if (wear(made)) choose(); },
     setSavesDownloads: on => { ls.set("downloads", on ? "1" : "0"); if (on) tend(); },
     getLyrics, getLyricsProblem: () => lyricsProblem || "none",
-    getMemory: () => { const m = performance.memory; return `${m ? `${Math.round(m.usedJSHeapSize / 1048576)} MB of scripts in all of Spotify` : "-"}, ${crew.length} photo workers, ${line.length} photos waiting, ${searches.size} searches, computer: ${navigator.deviceMemory || "?"}+ GB, ${navigator.hardwareConcurrency} threads${pressure && `, processor ${pressure}`}`; },
-    getSaved: () => `${listing}, ${ready.size} known, often played: ${often().length}${away ? ", waiting for a connection" : ""}`,
+    getVersion: () => VERSION,
+    getMemory: () => { const m = performance.memory; return `${m ? `${Math.round(m.usedJSHeapSize / 1048576)} MB of scripts in all of Spotify` : "-"}, ${crew.length} photo workers, ${line.length} photos waiting, ${searches.size} searches, ${document.getElementsByTagName("*").length} elements, computer: ${navigator.deviceMemory || "?"}+ GB, ${navigator.hardwareConcurrency} threads${pressure && `, processor ${pressure}`}`; },
+    getSaved: () => `${listing}, ${ready.size} known, saving downloads: ${savesDownloads() ? "on" : "off"}, often played: ${often().length}${away ? ", waiting for a connection" : ""}`,
     setCrackle: on => { crackOn = on; ls.set("crackle", on ? "1" : "0"); if (on) startCrackle(); },
     checkAlbums, getCheck: () => check && { done: check.done, of: check.of, ready: check.ready }, getCheckText: () => check.lines.join("\n"), getCheckSheet: checkSheet,
     setToken: t => { ls.set("token", t); update(true); },
