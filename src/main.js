@@ -942,6 +942,20 @@
   // ---------- Spotify's screens ----------
 /*@@ui.js@@*/
 
+  // ---------- lyrics ----------
+  // Spotify's own, asked for the way Spicetify's lyrics app does it. They are kept only while Spotify is open.
+  const lyrics = new Map();
+  async function getLyrics(uri) {
+    const id = /^spotify:track:(\w+)$/.exec(uri || "")?.[1], none = { synced: false, lines: [] }; if (!id) return none;
+    if (lyrics.has(id)) return lyrics.get(id);
+    let r; try { r = await S.CosmosAsync.get(`https://spclient.wg.spotify.com/color-lyrics/v2/track/${id}?format=json&vocalRemoval=false&market=from_token`); }
+    catch (e) { if ((e?.status || e?.code) !== 404 && !/404|not found/i.test(e?.message || "")) { if (navigator.onLine) lyricsProblem = String(e?.message || e).slice(0, 80); return null; } r = null; }
+    const l = r?.lyrics, synced = l?.syncType === "LINE_SYNCED" || l?.syncType === "SYLLABLE_SYNCED", lines = (l?.lines || []).map(o => ({ at: +o.startTimeMs || 0, text: (o.words || "").trim() || "♪" }));
+    const plain = !synced && lines.length && lines.at(-1).text === "♪" ? lines.slice(0, -1) : lines, out = plain.some(o => o.text !== "♪") ? { synced, lines: plain, by: l.providerDisplayName || "" } : none;
+    lyrics.set(id, out); if (lyrics.size > 30) lyrics.delete(lyrics.keys().next().value); return out;
+  }
+  let lyricsProblem = "";
+
   const discogsLink = c => c?.link && /^https:\/\/www\.discogs\.com\//.test(c.link) ? c.link : "https://www.discogs.com";
   try {
   // Shows the picked photo or design and remembers it for this album
@@ -980,6 +994,7 @@
     getDesigns: () => designed && choices[pick]?.made ? { now: choices[pick].made, styles: STYLES, colors: designed.colors, small: designed.small } : null,
     setDesign: made => { if (wear(made)) choose(); },
     setSavesDownloads: on => { ls.set("downloads", on ? "1" : "0"); if (on) tend(); },
+    getLyrics, getLyricsProblem: () => lyricsProblem || "none",
     getSaved: () => `${listing}, ${ready.size} known, often played: ${often().length}${away ? ", waiting for a connection" : ""}`,
     setCrackle: on => { crackOn = on; ls.set("crackle", on ? "1" : "0"); if (on) startCrackle(); },
     checkAlbums, getCheck: () => check && { done: check.done, of: check.of, ready: check.ready }, getCheckText: () => check.lines.join("\n"), getCheckSheet: checkSheet,
