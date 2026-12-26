@@ -78,13 +78,14 @@ Hover over the record and open the **…** menu, or press **Alt+V** anywhere in 
 | Tonearm | Silver, graphite or off |
 | Album color background | Colors the background from the album cover |
 | Discogs token | Adds or changes your token |
+| Check my albums | Looks up 30 of your albums in the background, which takes several minutes. Afterwards **Copy album check** copies what was found and why photos were refused, and **Copy its photos** copies a picture of the photos of albums without a colored record. Needs a Discogs token, which isn't in either |
 | Copy problem report | Copies details that help to find out what went wrong. Your token isn't in it |
 
 ### Which record it shows
 
-Records in the cover's colors come first. Among those, picture discs come before splatter and mixed colors, then marbled, then plain colors. Records in other colors come next, and black comes last.
+Records in the cover's colors come first. Among those, picture discs come before splatter and mixed colors, then marbled, then plain colors. Records in other colors come next.
 
-If no photo of the real record can be found, you get a **makeshift record**: a marbled, splatter or picture disc design made from the album cover. The same happens when the cover is one strong color and all the real records found have other colors. The … menu says when a record is made up, and **Try another photo** still shows the real ones.
+If no photo of the real record can be found, you get a **makeshift record**: a marbled, splatter or picture disc design made from the album cover. The same happens when all the real records found are plain black, or when the cover is one strong color and they all have other colors. The … menu says when a record is made up, and **Try another photo** still shows the real ones.
 
 ## Update
 
@@ -138,6 +139,7 @@ For anything else, choose **Copy problem report** in the menu and add it to a [n
 
 - `src/main.js`: finding the record, cutting it out, spinning, crackle
 - `src/makeshift.js`: designing a record from the cover
+- `src/check.js`: "Check my albums"
 - `src/ui.js`: swapping the cover, tonearm, background colors, menu
 - `src/tonearm/`: the 3D model that the tonearm images are rendered from
 

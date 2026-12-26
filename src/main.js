@@ -198,8 +198,8 @@
       } return best; };
     // Without a label only the hole tells whether the cut is straight: off the middle, the photo was taken at an angle
     if (!label) return ring(5, 16, 8) >= 20;
-    const hole = ring(5, 16); if (hole < 9) return false;
-    const wide = ring(28, 42); return !(wide > 16 && wide > hole);
+    const hole = ring(5, 16); if (hole < 9) return 0;
+    const wide = ring(28, 42); return wide > 16 && wide > hole ? 0 : hole;
   }
   // Paper labels have print on them. The clear hub of a CD, which can look like a label too, is one even color.
   function printed(o, size) {
@@ -209,15 +209,44 @@
   }
   // d: what findDisc found, hole: whether the cut-out shows one. When in doubt it is no, as a wrong picture is worse than none.
   function isRecord(d, busy, hole, picture, print, centered) {
+    // The edge is weak on a background of about the same color. A sharp label with a sharp hole in it makes up for that.
+    if (hole >= 15 && ((d.outer >= 0.64 && d.inner >= 0.97) || (d.outer >= 0.57 && d.inner >= 0.98))) return true;
     if (!hole) return !!print && d.ok && d.outer >= 0.85 && d.inner >= 0.9 && busy < 0.12; // a dark hole in a dark label can't be seen
     return (d.ok && d.outer >= 0.85 && busy < 0.2) // quiet vinyl around a label
       || (d.outer >= 0.84 && d.inner >= 0.9) // splatter: busy, but with a sharp edge and a sharp label
       || (picture && d.outer >= 0.97 && centered); // a picture disc has no label, so only where the release says it is one
   }
+  // A record that is partly in its sleeve: what covers it ends in a straight line. Records look the same turned by half, so the
+  // covered part can be filled in from the opposite side. Looks for such a line, or null.
+  function sleeveLine(cut, size, outer) {
+    const n = 64, c = new OffscreenCanvas(n, n), x = c.getContext("2d", { willReadFrequently: true }); x.imageSmoothingQuality = "high"; x.drawImage(cut, 0, 0, n, n);
+    const o = x.getImageData(0, 0, n, n).data, pts = [];
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const X = (i + 0.5) * 2 / n - 1, Y = (j + 0.5) * 2 / n - 1, r = Math.hypot(X, Y); if (r < 0.42 || r > 0.93) continue;
+      const k = (j * n + i) * 4, m = ((n - 1 - j) * n + n - 1 - i) * 4; pts.push([X, Y, Math.abs(o[k] - o[m]) + Math.abs(o[k + 1] - o[m + 1]) + Math.abs(o[k + 2] - o[m + 2]), o[k], o[k + 1], o[k + 2]]); }
+    let best = null;
+    for (let a = 0; a < 72; a++) { const A = a * Math.PI / 36, u = Math.cos(A), v = Math.sin(A);
+      for (let s = 0.2; s < 0.86; s += 0.03) {
+        let inside = 0, ni = 0, out = 0, no = 0; const cover = [0, 0, 0], open = [0, 0, 0];
+        for (const p of pts) { const at = p[0] * u + p[1] * v; if (at > s) { inside += p[2]; ni++; for (let z = 0; z < 3; z++) cover[z] += p[3 + z]; } else if (at > -s) { out += p[2]; no++; for (let z = 0; z < 3; z++) open[z] += p[3 + z]; } }
+        // What lies opposite of the cover has to look like the rest of the record, or the line is on the wrong side
+        let there = 0, here = 0; for (const p of pts) { const at = p[0] * u + p[1] * v, off = Math.abs(p[3] - open[0] / no) + Math.abs(p[4] - open[1] / no) + Math.abs(p[5] - open[2] / no); if (at < -s) there += off; else if (at > s) here += off; }
+        const gain = inside / ni - 2 * out / no; if (gain > 90 && (out / no < 45 || (out / no < 70 && inside / ni > 5 * out / no)) && here > there * 1.5 && (!best || gain > best.gain)) best = { gain, u, v, s };
+      } }
+    return best && outer / (1 - Math.acos(best.s) / Math.PI) >= 0.85 ? best : null;
+  }
+  function mend(c, line) {
+    const size = c.width, turned = new OffscreenCanvas(size, size), t = turned.getContext("2d"), R = size / 2, x = c.getContext("2d");
+    t.translate(size, size); t.rotate(Math.PI); t.drawImage(c, 0, 0); t.setTransform(1, 0, 0, 1, 0, 0);
+    // Only behind the line, with a soft border
+    const from = line.s - 0.07, to = line.s - 0.02, g = t.createLinearGradient(R + from * R * line.u, R + from * R * line.v, R + to * R * line.u, R + to * R * line.v);
+    g.addColorStop(0, "transparent"); g.addColorStop(1, "#000"); t.globalCompositeOperation = "destination-in"; t.fillStyle = g; t.fillRect(0, 0, size, size);
+    t.globalCompositeOperation = "destination-out"; t.beginPath(); t.arc(R, R, R * 0.345, 0, 7); t.fill(); // the label can't be turned
+    x.drawImage(turned, 0, 0); return c;
+  }
   // The record as it is shown: larger than the one that was judged, and otherwise left as the photo is.
   // Stronger corrections (glare, local contrast, color, more sharpening) were tried and looked artificial, with halos and grain.
-  function finish(img, d, px) {
-    const size = FULL, c = cutDisc(img, d, size), x = c.getContext("2d"), im = x.getImageData(0, 0, size, size), o = im.data, luma = k => 0.3 * o[k] + 0.59 * o[k + 1] + 0.11 * o[k + 2];
+  function finish(img, d, px, line) {
+    const size = FULL, c = line ? mend(cutDisc(img, d, size), line) : cutDisc(img, d, size), x = c.getContext("2d"), im = x.getImageData(0, 0, size, size), o = im.data, luma = k => 0.3 * o[k] + 0.59 * o[k + 1] + 0.11 * o[k + 2];
     // The softness that enlarging adds, taken back a little
     const soft = new OffscreenCanvas(size, size), y = soft.getContext("2d", { willReadFrequently: true }); y.filter = `blur(${Math.max(0.8, size / px * 0.8)}px)`; y.drawImage(c, 0, 0);
     const b = y.getImageData(0, 0, size, size).data, bars = new Uint32Array(256); let n = 0;
@@ -241,9 +270,12 @@
   }
   // Runs findDisc and cutDisc on one photo. px: how wide the record is in the photo. dark: black vinyl.
   async function examine(blob, picture, near) {
-    const size = SIZE, img = await createImageBitmap(blob), good = d => d && d.outer >= 0.84; let d = findDisc(img, 260, near); if (!good(d) && near) d = findDisc(img); if (!good(d)) throw new Error("no whole record");
+    const size = SIZE, img = await createImageBitmap(blob), good = d => d && (d.outer >= 0.84 || (d.outer >= 0.5 && d.inner >= 0.9)); let d = findDisc(img, 260, near); if (!good(d) && near) d = findDisc(img); if (!good(d)) throw new Error(`no whole record${d ? ` (edge ${d.outer.toFixed(2)}, label ${d.inner.toFixed(2)})` : ""}`);
     if (!d.ok) { d.lx = d.x; d.ly = d.y; } // no label to center on
-    const c = cutDisc(img, d), x = c.getContext("2d"), px = Math.round(2 * Math.min(d.a, d.b)), im = x.getImageData(0, 0, size, size), o = im.data; const busy = busyness(c, size), hole = hasHole(o, size); if (!isRecord(d, busy, hole, picture, printed(o, size), hasHole(o, size, false))) throw new Error(hole ? "not vinyl" : "no hole");
+    const c = cutDisc(img, d), x = c.getContext("2d"), px = Math.round(2 * Math.min(d.a, d.b)); let im = x.getImageData(0, 0, size, size), o = im.data, line = null;
+    const hole = hasHole(o, size); let busy = busyness(c, size);
+    if (!picture && hole >= 15 && d.inner >= 0.9 && d.outer < 0.95 && (line = sleeveLine(c, size, d.outer))) { mend(c, line); im = x.getImageData(0, 0, size, size); o = im.data; busy = busyness(c, size); }
+    if (!(line && busy < 0.2) && !isRecord(d, busy, hole, picture, printed(o, size), hasHole(o, size, false))) throw new Error(`${d.outer < 0.84 ? "no whole record" : hole ? "not vinyl" : "no hole"} (edge ${d.outer.toFixed(2)}, label ${d.inner.toFixed(2)}, detail ${busy.toFixed(2)}, hole ${Math.round(hole)})`);
     let n = 0, light = 0, color = 0;
     for (let j = 0; j < size; j += 6) for (let i = 0; i < size; i += 6) {
       const r = Math.hypot(i - size / 2, j - size / 2) / (size / 2); if (r < 0.42 || r > 0.93) continue;
@@ -257,7 +289,7 @@
     const b = y.getImageData(0, 0, size, size).data; let detail = 0, burnt = 0; n = 0;
     for (let k = 0; k < o.length; k += 28) if (b[k + 3] === 255) { n++; detail += Math.abs(o[k + 1] - b[k + 1]); if (Math.min(o[k], o[k + 1], o[k + 2]) > 248) burnt++; }
     const clear = 0.3 * Math.min(1, detail / n / 8) - Math.min(0.5, burnt / n);
-    const out = finish(img, d, px);
+    const out = finish(img, d, px, line);
     return { image: await out.convertToBlob({ type: "image/webp", quality: 0.94 }), score: d.score, clear, px, dark: !picture && dull, seen: Uint8ClampedArray.from(seen) };
   }
   // Photos wait in one line, those of the most wanted pressing first
@@ -268,14 +300,14 @@
     while (idle.length && line.length) { const w = idle.pop(); w.job = line.shift(); if (!w.job.wanted()) { w.job.done(null); w.job = null; idle.push(w); continue; } w.postMessage([w.job.blob, w.job.small, w.job.picture, w.job.near]); }
   }
   try {
-    const code = `const SIZE=${SIZE},FULL=${FULL},document={createElement:()=>new OffscreenCanvas(1,1)};${findDisc};${cutDisc};${busyness};${hasHole};${printed};${isRecord};${finish};${peek};${examine};
+    const code = `const SIZE=${SIZE},FULL=${FULL},document={createElement:()=>new OffscreenCanvas(1,1)};${findDisc};${cutDisc};${busyness};${hasHole};${printed};${isRecord};${sleeveLine};${mend};${finish};${peek};${examine};
       onmessage=async({data:[blob,small,picture,near]})=>{try{postMessage(await(small?peek:examine)(blob,picture,near))}catch(e){postMessage({no:e.message})}}`;
     const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
     for (let i = 0; i < Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 4) - 2)); i++) { const w = new Worker(url); idle.push(w);
       w.onmessage = ({ data }) => { w.job?.done(data); w.job = null; idle.push(w); hand(); };
       w.onerror = () => { broken = true; if (w.job) slow(w.job); w.job = null; hand(); }; }
   } catch { broken = true; }
-  const inspect = (blob, rank, wanted, picture, near, small, refused) => new Promise(done => { const at = line.findIndex(j => j.rank > rank); line.splice(at < 0 ? line.length : at, 0, { blob, rank, wanted, small, picture, near, done: o => { if (o?.no && !small) { count(o.no); refused?.(o.no); } done(o?.no ? null : o); } }); hand(); });
+  const inspect = (blob, rank, wanted, picture, near, small, refused) => new Promise(done => { const at = line.findIndex(j => j.rank > rank); line.splice(at < 0 ? line.length : at, 0, { blob, rank, wanted, small, picture, near, done: o => { if (o?.no) refused?.(o.no); done(o?.no ? null : o); } }); hand(); });
   const asText = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
 
   const calls = []; // Discogs allows 60 a minute, in any rhythm
@@ -348,39 +380,46 @@
   // In color before black, the cover's colors before others, sharp before soft, then the more special record, the larger photo and the most popular pressing
   const order = (a, b) => kind(a) - kind(b) || !!a.off - !!b.off || (b.px >= SHARP) - (a.px >= SHARP) || (b.flair || 0) - (a.flair || 0) || size(b) - size(a) || a.rank - b.rank || b.score + b.px / 600 - a.score - a.px / 600;
   // How long the steps of the last search took, for the problem report
-  let started = 0, took = [];
-  const tried = {}; // what became of the releases and photos of the last search
-  let counting = false;
-  const looked = new Map(); // release -> its format and what became of its photos
-  const count = (what, n = 1) => { if (counting) tried[what] = (tried[what] || 0) + n; };
-  const step = name => { if (!took.some(t => t[0] === name)) took.push([name, Math.round(performance.now() - started) / 1000]); };
+  // Each search has its own log, as the one for the next album can run at the same time
+  const newLog = () => { const started = performance.now(), took = [], tried = {}, looked = new Map(); // looked: release -> its format and what became of its photos
+    return { took, tried, looked, count: (what, n = 1) => { tried[what] = (tried[what] || 0) + n; },
+      step: name => { if (!took.some(t => t[0] === name)) took.push([name, Math.round(performance.now() - started) / 1000]); } }; };
+  const summary = log => Object.entries(log.tried).map(([k, n]) => `${n} ${k}`).join(", ");
   // The photos of a release are in order, the first side before the second. The second has to be clearly better.
   const FIRST_SIDE = 0.2;
   const lost = new Set(), unsure = new Set(); // releases with a photo that didn't load, and their albums
   // The records among a release's photos. The previews are looked at first, so only one or two photos have to be loaded.
-  async function photosOf(id, rank, wanted, only) {
-    const rel = await discogs("/releases/" + id, {}), got = [], picture = isPicture(textOf(rel)); step("release");
-    let photos = (rel.images || []).slice(0, 12).map((m, n) => ({ ...m, n, score: 0 })).filter(m => m.uri && (only === undefined || m.n === only));
-    const seen = { format: textOf(rel) || "plain", photos: [] }; if (counting) looked.set(rel.id, seen);
-    if (only === undefined) { count("releases"); count("photos", photos.length); photos = (await Promise.all(photos.map(async m => {
-      if (!m.uri150) return m;
-      let file; try { file = await download(m.uri150, 4000); } catch { return m; } // judge the photo itself
-      const o = await inspect(file, rank, wanted, picture, null, true); return o && { ...m, score: o.score, near: o.near };
-    }))).filter(Boolean).sort((a, b) => b.score - a.score || a.n - b.n);
+  async function photosOf(id, rank, wanted, only, log = newLog()) {
+    const { step, count } = log, rel = await discogs("/releases/" + id, {}), got = [], picture = isPicture(textOf(rel)); step("release");
+    let photos = (rel.images || []).slice(0, 20).map((m, n) => ({ ...m, n, score: 0 })).filter(m => m.uri && (only === undefined || m.n === only)), spare = [], sure = 0; const judged = new Set();
+    const seen = { format: textOf(rel) || "plain", all: photos.length, photos: [] }; log.looked.set(id, seen);
+    if (only === undefined) { count("releases"); count("photos", photos.length); const square = m => m.width && Math.abs(m.width / m.height - 1) < 0.04;
+      photos = (await Promise.all(photos.map(async m => {
+        if (!m.uri150) return m;
+        let file; try { file = await download(m.uri150, 4000); } catch { return m; } // judge the photo itself
+        const o = await inspect(file, rank, wanted, picture, null, true); if (!o && m.n) { spare.push(m); log.keep?.(file, `${id} ${m.n + 1} preview`, 0); }
+        // Previews are square, so they show only a part of a wide or tall photo
+        return o && { ...m, score: o.score, near: square(m) ? o.near : null };
+      }))).filter(Boolean).sort((a, b) => b.score - a.score || a.n - b.n);
       // Pictures of the sleeve can look good as a preview too, so what is left out here is only what is far behind
       for (let i = 1; i < photos.length; i++) if (photos[i].n < photos[i - 1].n && photos[i - 1].score - photos[i].score < FIRST_SIDE) [photos[i - 1], photos[i]] = [photos[i], photos[i - 1]];
-      photos = photos.slice(0, 8); }
+      // A preview can cut a record off or be too coarse. Where no other photo shows one, those are looked at after all, wide and tall ones first.
+      photos = photos.slice(0, 8); sure = photos.length;
+      photos = [...photos, ...spare.sort((a, b) => square(a) - square(b) || a.n - b.n).slice(0, 6)]; }
     step("previews checked");
-    for (let i = 0; i < photos.length && wanted(); i += 2) {
+    for (let i = 0; i < photos.length && wanted() && !(got.length && i >= sure && only === undefined); i += 2) {
       let enough; const good = new Promise(r => enough = r);
-      await Promise.race([good, Promise.all(photos.slice(i, i + 2).map(async m => { try {
-        let file; try { file = await download(m.uri); } catch { count("not loaded"); lost.add(rel.id); return; } step("photo loaded"); const o = await inspect(file, rank, wanted, picture, m.near, false, why => seen.photos.push(`${m.n + 1} ${why}`)); if (!o) return; step("record found"); seen.photos.push(`${m.n + 1} ${o.dark ? "BLACK" : "OK"} ${o.px}px`);
+      await Promise.race([good, Promise.all(photos.slice(i, i + 2).map(async m => { judged.add(m.n); try {
+        let file; try { file = await download(m.uri); } catch { count("not loaded"); lost.add(rel.id); return; } step("photo loaded"); const o = await inspect(file, rank, wanted, picture, m.near, false, why => { count(why.split(" (")[0]); seen.photos.push(`${m.n + 1} ${why}`); log.keep?.(file, `${m.n + 1} ${why.replace(/[a-z]+ (?=\d)/g, m => m[0])}`, 1); }); if (!o) return; step("record found"); seen.photos.push(`${m.n + 1} ${o.dark ? "BLACK" : "OK"} ${o.px}px`); log.keep?.(file, `${id} ${m.n + 1} ${o.px}px`, 2);
         got.push({ url: await asText(o.image), score: o.score + o.clear, px: o.px, dark: o.dark, seen: o.seen, rank, link: rel.uri, from: [id, m.n] });
         if (!o.dark && o.px >= SHARP) m === photos[i] ? enough() : setTimeout(enough, 2500); // not whichever loads first, or the choice would change from day to day
-      } catch {} }))]);
+      } catch (e) { count(`failed: ${String(e?.message || e).slice(0, 60)}`); } }))]);
       const lead = got.find(o => o.from[1] === photos[i].n && !o.dark && o.px >= SHARP); if (lead) lead.score += 2;
       if (got.some(o => !o.dark && o.px >= SHARP)) break;
     }
+    // Every photo gets a reason: the rest was left out because of the preview, or wasn't needed any more
+    if (only === undefined) { const left = spare.filter(m => !judged.has(m.n)).length, rest = seen.all - judged.size - left; if (left) count("no record in the small preview", left); if (rest) count("not needed", rest);
+      if (left || rest) seen.photos.push(`${left} no record in the preview, ${rest} not needed`); }
     return got;
   }
   // "After Hours (Remixes)" is not "After Hours"
@@ -393,10 +432,11 @@
   async function searchDiscogs(song, alive, art, onFirst) {
     const album = clean(song.album);
     const found = await discogs("/database/search", { type: "release", format: "Vinyl", artist: song.artist, release_title: album, per_page: 100 });
-    step("search"); const cover = await art, want = plain(album), who = plain(song.artist);
-    // Albums with very many pressings: ask for the picture discs by name, or they may be on a later page
-    const more = found.pagination?.items > 100 ? await discogs("/database/search", { type: "release", format: "Picture Disc", artist: song.artist, release_title: album, per_page: 25 }).catch(() => null) : null;
-    const seen = new Set(), named = [...(more?.results || []), ...(found.results || [])].filter(r => !seen.has(r.id) && seen.add(r.id)).filter(r => { const t = plain(r.title || ""); return t.includes(want) && t.includes(who) && sameAlbum(t, want + " " + who); });
+    song.log.count("pressings", found.pagination?.items || 0); song.log.step("search"); const cover = await art, want = plain(album), who = plain(song.artist);
+    // Albums with very many pressings have them on more pages. The special ones are often far back.
+    const pages = Math.min(4, Math.ceil((found.pagination?.items || 0) / 100));
+    const more = (await Promise.all(Array.from({ length: Math.max(0, pages - 1) }, (_, i) => discogs("/database/search", { type: "release", format: "Vinyl", artist: song.artist, release_title: album, per_page: 100, page: i + 2 }).catch(() => null)))).flatMap(p => p?.results || []);
+    const seen = new Set(), named = [...(found.results || []), ...more].filter(r => !seen.has(r.id) && seen.add(r.id)).filter(r => { const t = plain(r.title || ""); return t.includes(want) && t.includes(who) && sameAlbum(t, want + " " + who); });
     // The album itself, then its other editions. A longer title can be another album, so that is only for when there is nothing else.
     const itself = r => titles(r.title).includes(want), edition = r => titles(r.title).some(t => t.startsWith(want + " ") && EDITION.test(t.slice(want.length + 1)));
     const near = named.filter(r => itself(r) || edition(r)), all = (near.length ? near : named)
@@ -421,7 +461,7 @@
       const special = isColored(hits[i]) ? flair(textOf(hits[i])) : -1, larger = () => first && size(first) < 3 && special >= first.flair;
       if (first && !larger()) return;
       if (i >= colored.length + 4 && results.some(r => r?.length)) { results[i] = []; if (!first && (first = best()) && alive()) onFirst([first]); return; } // the rest is only for albums without any
-      const photos = await photosOf(hits[i].id, i, () => alive() && (!first || i <= first.rank || larger())); for (const o of photos) { o.flair = special; o.far = taste(textOf(hits[i]), cover) % 10; o.off = unlike(o.seen, cover); delete o.seen; } results[i] = photos.sort(order);
+      const photos = await photosOf(hits[i].id, i, () => alive() && (!first || i <= first.rank || larger()), undefined, song.log); for (const o of photos) { o.flair = special; o.far = taste(textOf(hits[i]), cover) % 10; o.off = unlike(o.seen, cover); delete o.seen; } results[i] = photos.sort(order);
       if (!first && (first = best()) && alive()) onFirst([first]);
       if (photos[0]) settleSoon(photos[0]);
     };
@@ -476,8 +516,8 @@
     const pick = await load("mine:" + song.id) || ls.get("token") && await load("pick9:" + song.id);
     if (pick?.[0] === "archive") { try { const o = await inspect(await download(pick[1]), 0, alive, pick[2]); if (o) { const again = [await archived(o, 0, ...pick.slice(1))]; onFirst(again); return again; } } catch {} }
     else if (pick && ls.get("token")) {
-      const again = await photosOf(pick[0], 0, alive, pick[1]).catch(() => []);
-      if (again.length) { onFirst(again); const others = await photosOf(pick[0], 0, alive).catch(() => []); return [...again, ...others.filter(o => o.from[1] !== pick[1])]; }
+      const again = await photosOf(pick[0], 0, alive, pick[1], song.log).catch(() => []);
+      if (again.length) { onFirst(again); const others = await photosOf(pick[0], 0, alive, undefined, song.log).catch(() => []); return [...again, ...others.filter(o => o.from[1] !== pick[1])]; }
     }
     const list = await searchBoth(song, alive, onFirst), top = list?.[0];
     if (top && ls.get("token") && (size(top) === 4 || !unanswered.has(song.id)) && kind(top) === 0 && !top.off && top.px >= SHARP) save("pick9:" + song.id, top.from);
@@ -506,10 +546,10 @@
   const searches = new Map();
   // Nothing was found, but not everything answered: that is no reason to remember that there is no photo
   const doubtful = s => unanswered.has(s.id) || unsure.has(s.id);
-  const keptAs = id => (ls.get("token") ? "dg9:" : "ca9:") + id;
+  const keptAs = id => (ls.get("token") ? "dg10:" : "ca10:") + id;
   function lookUp(s) {
     let q = searches.get(s.id); if (q) return q;
-    q = { stop: false }; searches.set(s.id, q);
+    s.log = newLog(); q = { stop: false, log: s.log }; searches.set(s.id, q);
     q.first = new Promise(res => { q.all = search(s, () => !q.stop, res).then(list => { if (list && (list.length || !doubtful(s))) save(keptAs(s.id), { at: Date.now(), list }); return list; }).finally(() => { res(null); if (searches.get(s.id) === q) searches.delete(s.id); }); });
     q.all.catch(() => {});
     return q;
@@ -523,6 +563,7 @@
   }
 
 /*@@makeshift.js@@*/
+/*@@check.js@@*/
   // ---------- the record on screen ----------
   const disc = document.createElement("canvas"); disc.width = disc.height = SIZE; disc.className = "rv-disc";
   const dctx = disc.getContext("2d"); let ui = null;
@@ -546,7 +587,7 @@
   const showNone = why => { note = why; text(); };
 
   // What became of the last albums, for the problem report
-  const remember = (s, list) => { const o = list[0], line = `${s.artist} | ${s.album}: ${o ? `${o.archive ? "archive" : "Discogs"} ${o.px}px${o.dark ? " black" : ""}${o.off ? " other color" : ""}` : "no photo"} (${Object.entries(tried).map(([k, n]) => `${n} ${k}`).join(", ") || "-"})`;
+  const remember = (s, list, log, failed) => { const o = list[0], line = `${s.artist} | ${s.album}: ${o ? `${o.archive ? "archive" : "Discogs"} ${o.px}px${o.dark ? " black" : ""}${o.off ? " other color" : ""}` : failed || (log.tried.pressings === 0 && !log.tried.releases ? "no vinyl found on Discogs" : "no photo")} (${summary(log)})`;
     try { ls.set("log", JSON.stringify([line, ...JSON.parse(ls.get("log") || "[]").filter(l => !l.startsWith(`${s.artist} | ${s.album}: `))].slice(0, 40))); } catch {} };
   const again = new Set(); // albums that got a second try
   // No real photo: a record designed from the cover, and the menu says that it is one
@@ -559,10 +600,13 @@
     pick = Math.max(0, designs.findIndex(d => d.made === kept)); return showChoice();
   }
 
-  // A cover in one strong color, like brat, and only records in other colors: the makeshift one suits it better, unless a photo was picked by hand
-  const offColor = async (s, list) => list.length > 0 && list.every(o => o.off || o.dark) && !!(await coverColors(s.art).catch(() => ({}))).strong && !(await load("mine:" + s.id));
+  // The makeshift record goes before the real ones if those are all plain black, or if the cover is in one strong color, like brat, and
+  // they are all in others. Not if a photo was picked by hand.
+  const offColor = async (s, list) => list.length > 0 && !(await load("mine:" + s.id)) && (list.every(o => o.dark)
+    || (list.every(o => o.off || o.dark) && !!(await coverColors(s.art).catch(() => ({}))).strong));
 
-  let blanks = 0;
+  const MEANWHILE = 5000;
+  let blanks = 0, lastLog = null;
   async function update(force) {
     if (!ui.isOn()) return;
     const s = readSong(); if (!s) { text(); return; }
@@ -584,18 +628,22 @@
     if (!ui.isShown()) { song = null; return; } // don't search while hidden
     showNone("Looking for the real record…");
     try {
-      started = performance.now(); took = []; counting = true; for (const k in tried) delete tried[k]; looked.clear(); const q = lookUp(s), first = await q.first; step(first ? "shown" : "nothing found"); if (!alive()) return;
+      const q = lookUp(s); lastLog = q.log; let found = false;
+      // A long search shows the makeshift record meanwhile. A real one replaces it.
+      setTimeout(() => { if (!found && alive() && !choices.length) showMade(s, () => alive() && !found); }, MEANWHILE);
+      const first = await q.first; found = true; q.log.step(first ? "shown" : "nothing found"); if (!alive()) return;
       const off = first && await offColor(s, first); if (!alive()) return;
-      if (first) { choices = first; shownAt = Date.now(); off ? await showMade(s, alive, first) : showChoice(); if (!alive()) return; }
-      const list = await q.all; if (!alive() || !list) return; counting = false;
+      if (off) { await Promise.race([q.all.catch(() => {}), new Promise(r => setTimeout(r, 6000))]); if (!alive()) return; } // a better one may still turn up
+      if (first) { choices = first; pick = 0; shownAt = Date.now(); off ? await showMade(s, alive, first) : showChoice(); if (!alive()) return; }
+      const list = await q.all; if (!alive() || !list) return;
       const now = choices[pick]?.url;
-      if (await offColor(s, list)) { if (alive()) { shownAt = Date.now(); remember(s, list); await showMade(s, alive, list); lookAhead(); } return; } if (!alive()) return;
-      choices = list; shownAt = Date.now(); remember(s, list); lookAhead();
+      if (await offColor(s, list)) { if (alive()) { shownAt = Date.now(); remember(s, list, q.log); await showMade(s, alive, list); lookAhead(); } return; } if (!alive()) return;
+      choices = list; shownAt = Date.now(); remember(s, list, q.log); lookAhead();
       if (list.length) { pick = Math.max(0, pick && list.findIndex(c => c.url === now)); if (list[pick].url === now) text(); else showChoice(); }
-      else if (doubtful(s) && !again.has(s.id)) { again.add(s.id); showNone("Some photos didn't load. Trying again in a moment."); setTimeout(() => { if (alive()) update(true); }, 20e3); }
+      else if (doubtful(s) && !again.has(s.id)) { again.add(s.id); if (!choices.length) showNone("Some photos didn't load. Trying again in a moment."); setTimeout(() => { if (alive()) update(true); }, 20e3); }
       else await showMade(s, alive);
     } catch (e) { if (!alive()) return;
-      note = { badtoken: "Discogs didn't accept that token. Paste a new one under Discogs token.", busy: "Discogs is busy. Skip back to this song in a minute." }[e.message] || "Couldn't reach Discogs. Skip back to this song to try again."; if (e.message === "badtoken") tell(note, true); text(); }
+      note = { badtoken: "Discogs didn't accept that token. Paste a new one under Discogs token.", busy: "Discogs is busy. Skip back to this song in a minute." }[e.message] || "Couldn't reach Discogs. Skip back to this song to try again."; remember(s, [], lastLog, `search failed: ${e.message}`); if (e.message === "badtoken") tell(note, true); text(); }
   }
 
   async function useOwn(f) {
@@ -620,12 +668,13 @@
   let flick = false; // still running on from a push
   let owed = 0; // degrees still to turn because the arm was moved
   let ang = 0, vel = 0, last = performance.now();
+  let soon = null; // play or pause was just asked for, and Spotify takes a moment
   let running = false;
   function run() { if (!running) { running = true; last = performance.now(); requestAnimationFrame(frame); } }
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     if (ui.isShown() && !inHand) {
-      const on = S.Player.isPlaying(); const to = on ? SPIN : 0; vel += (to - vel) * (1 - Math.exp(-dt / (flick ? 0.8 : on ? 0.35 : 0.6)));
+      const on = soon && now < soon.until ? soon.on : S.Player.isPlaying(); const to = on ? SPIN : 0; vel += (to - vel) * (1 - Math.exp(-dt / (flick ? 0.8 : on ? 0.35 : 0.6)));
       if (Math.abs(vel - to) < 15) flick = false; if (!on && Math.abs(vel) < 0.4) vel = 0;
       const step = owed * (1 - Math.exp(-dt / 0.12)); owed -= step;
       ang = (ang + vel * dt + step) % 360; disc.style.transform = `rotate(${ang}deg)`;
@@ -636,7 +685,7 @@
 
   // soft crackle, made on the fly so there is no sound file
   let ac = null, gain = null, crackOn = ls.get("crackle") === "1";
-  function crackle(on) { if (gain) gain.gain.setTargetAtTime(crackOn && on && ui.isShown() ? 0.35 : 0, ac.currentTime, 0.15); }
+  function crackle(on) { if (gain) gain.gain.setTargetAtTime(crackOn && on && ui.isShown() ? 0.2 : 0, ac.currentTime, 0.15); }
   function startCrackle() { if (ac) return; ac = new AudioContext(); const n = ac.sampleRate * 7, b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0); let lp = 0;
     for (let i = 0; i < n; i++) { lp += 0.05 * (Math.random() * 2 - 1 - lp); d[i] = lp * 0.05; }
     for (let k = 0; k < 85; k++) { const at = Math.floor(Math.random() * (n - 400)), a = Math.pow(Math.random(), 3) * 0.5 + 0.03; for (let i = 0; i < 200; i++) d[at + i] += a * Math.exp(-i / 22) * (Math.random() * 2 - 1); }
@@ -647,7 +696,7 @@
 
   const discogsLink = c => c?.link && /^https:\/\/www\.discogs\.com\//.test(c.link) ? c.link : "https://www.discogs.com";
   try {
-  ui = createRealVinylUI({
+  const engine = {
     element: disc,
     settings: ls,
     fit,
@@ -655,11 +704,12 @@
     turn: by => { ang = (ang + by) % 360; disc.style.transform = `rotate(${ang}deg)`; },
     letGo: speed => { inHand = false; vel = Math.max(-1100, Math.min(1100, speed)); flick = Math.abs(vel) > 150; },
     push: by => { owed += by; },
-    getTimes: () => `${took.map(t => t.join(" ")).join(", ") || "-"}${Object.values(servers).some(n => n <= -3) ? ", photos through the proxy" : ""}`,
+    expect: on => { soon = { on, until: performance.now() + 800 }; },
+    getTimes: () => `${(lastLog?.took || []).map(t => t.join(" ")).join(", ") || "-"}${Object.values(servers).some(n => n <= -3) ? ", photos through the proxy" : ""}`,
     getHistory: () => JSON.parse(ls.get("log") || "[]").join("\n  ") || "none yet",
-    getSearch: () => `${song ? `${song.artist} | ${song.album}` : "-"}: ${Object.entries(tried).map(([k, n]) => `${n} ${k}`).join(", ") || "nothing new looked up"}${[...looked].map(([id, r]) => `\n  ${id} [${r.format.slice(0, 70)}] photos: ${r.photos.join(", ") || "none looks like a record"}`).join("")}\n  shown: ${choices[pick]?.from?.join(" photo ") || choices[pick]?.made || "-"}`,
+    getSearch: () => `${song ? `${song.artist} | ${song.album}` : "-"}: ${lastLog && summary(lastLog) || "nothing new looked up"}${[...(lastLog?.looked || [])].map(([id, r]) => `\n  ${id} [${r.format.slice(0, 70)}] ${r.all} photos: ${r.photos.join(", ") || "none looks like a record"}`).join("")}\n  shown: ${choices[pick]?.from?.join(" photo ") || choices[pick]?.made || "-"}`,
     getState: () => { const c = choices[pick]; return {
-      source: c?.url ? (c.own ? "own" : c.made ? "made" : c.archive ? "archive" : "discogs") : "none", discogsUrl: discogsLink(c), note: c?.made ? "This record is a made-up design from the album cover. " + (choices.some(o => !o.made) ? "The real ones found have other colors, see them with Try another photo." : nothing()) : c ? "" : note,
+      source: c?.url ? (c.own ? "own" : c.made ? "made" : c.archive ? "archive" : "discogs") : "none", discogsUrl: discogsLink(c), note: c?.made ? "This record is a made-up design from the album cover. " + (choices.some(o => !o.made) ? `The real ones found are ${choices.every(o => o.made || o.dark) ? "plain black" : "in other colors"}, see them with Try another photo.` : nothing()) : c ? "" : note,
       canTryAnother: choices.length > 1, real: choices.some(o => !o.made), px: c?.px, find: song && `https://www.google.com/search?${new URLSearchParams({ q: `${song.artist} ${clean(song.album)} vinyl record disc`, udm: 2, tbs: "isz:l" })}`, crackle: crackOn, hasToken: !!ls.get("token") }; },
     onShown: () => update(!song),
     // Switched off or on in the menu
@@ -670,8 +720,10 @@
       const c = choices[pick]; if (c?.made && song) save("design:" + song.id, c.made); if (!c?.from || !song) return;
       save("mine:" + song.id, c.from); const real = choices.filter(o => !o.made); save(keptAs(song.id), { at: shownAt, list: real, pick: real.indexOf(c) }); },
     setCrackle: on => { crackOn = on; ls.set("crackle", on ? "1" : "0"); if (on) startCrackle(); },
+    checkAlbums, getCheck: () => check && { done: check.done, of: check.of, ready: check.ready }, getCheckText: () => check.lines.join("\n"), getCheckSheet: checkSheet,
     setToken: t => { ls.set("token", t); update(true); },
-  });
+  };
+  ui = createRealVinylUI(engine); ui.engine = engine;
   } catch (e) { tell("Real Vinyl couldn't start: " + e.message, true); throw e; }
   if (crackOn) startCrackle();
   // Browsers keep sound suspended until the first click
