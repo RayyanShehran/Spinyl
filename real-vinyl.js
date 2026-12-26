@@ -43,7 +43,7 @@
   const save = (k, v) => store("readwrite", s => s.put(v, k));
   const drop = k => store("readwrite", s => s.delete(k));
   // Photos found by earlier versions, which let some wrong pictures through
-  store("readonly", s => s.getAllKeys()).then(keys => keys?.filter(k => /^(dg\d?|ca\d|pick\d?):/.test(k) && !/^(dg|ca|pick)7:/.test(k)).forEach(drop));
+  store("readonly", s => s.getAllKeys()).then(keys => keys?.filter(k => /^(dg\d?|ca\d|pick\d?):/.test(k) && !/^(dg|ca|pick)8:/.test(k)).forEach(drop));
 
   // ---------- finding the record in a photo ----------
   // A 12" record has an outer edge and a label about a third as wide, with the same centre.
@@ -167,10 +167,12 @@
   const loadImg = (src, cross) => new Promise((res, rej) => { const i = new Image(); if (cross) i.crossOrigin = "anonymous";
     i.onload = () => res(i); i.onerror = () => rej(new Error("image")); i.src = src; });
   // Reading pixels needs permission from the image server. If it says no, go through Spicetify's own proxy (image address only, never the token).
-  let direct = true;
+  // Once a server has answered, a failure is only a hiccup. Only one that has refused three times and never answered is left to the proxy.
+  const servers = {}; // host -> answers, or minus the refusals
   async function download(u, patience = 9000) {
-    const get = async a => { const r = await fetch(a, { signal: AbortSignal.timeout(patience) }); if (!r.ok) throw new Error("image"); return r.blob(); };
-    if (direct) try { return await get(u); } catch (e) { if (e.name !== "TimeoutError" && e.message !== "image") direct = false; }
+    const host = new URL(u).host, get = async a => { const r = await fetch(a, { signal: AbortSignal.timeout(patience) }); if (!r.ok) throw new Error("image"); return r.blob(); };
+    if (!(servers[host] <= -3)) try { const file = await get(u); servers[host] = Math.max(0, servers[host] || 0) + 1; return file; }
+    catch (e) { if (e.message === "image") throw e; if (e.name !== "TimeoutError" && !(servers[host] > 0)) servers[host] = (servers[host] || 0) - 1; }
     return get("https://cors-proxy.spicetify.app/" + u);
   }
 
@@ -322,8 +324,10 @@
   const SMALL = 230; // a record this few pixels wide looks bad on screen
   const SHARP = 400;
   const kind = o => o.px < SMALL ? 2 : o.dark ? 1 : 0;
-  // In color before black, sharp before soft, then the most popular pressing
-  const order = (a, b) => kind(a) - kind(b) || (b.px >= SHARP) - (a.px >= SHARP) || a.rank - b.rank || b.score + b.px / 600 - a.score - a.px / 600;
+  // Real pixels across the record, in steps: 3 is about the best Discogs gives, as its photos are 600 pixels at most, 4 is for the archive's
+  const size = o => Math.min(4, o.px / 150 | 0);
+  // In color before black, sharp before soft, then the more special record, the larger photo and the most popular pressing
+  const order = (a, b) => kind(a) - kind(b) || (b.px >= SHARP) - (a.px >= SHARP) || (b.flair || 0) - (a.flair || 0) || size(b) - size(a) || a.rank - b.rank || b.score + b.px / 600 - a.score - a.px / 600;
   // How long the steps of the last search took, for the problem report
   let started = 0, took = [];
   const step = name => { if (!took.some(t => t[0] === name)) took.push([name, Math.round(performance.now() - started) / 1000]); };
@@ -350,6 +354,9 @@
     }
     return got;
   }
+  // "After Hours (Remixes)" is not "After Hours"
+  const OTHERS = /\b(remix(es|ed)?|instrumentals?|live|karaoke|tribute|demos?|acoustic|unplugged|sessions?)\b/g;
+  const sameAlbum = (title, album) => (title.match(OTHERS) || []).every(w => album.includes(w));
   // Calls onFirst as soon as the best record is known. The rest is for "Try another photo".
   async function searchDiscogs(song, alive, art, onFirst) {
     const album = clean(song.album);
@@ -357,7 +364,7 @@
     step("search"); const cover = await art, want = plain(album), who = plain(song.artist);
     // Albums with very many pressings: ask for the picture discs by name, or they may be on a later page
     const more = found.pagination?.items > 100 ? await discogs("/database/search", { type: "release", format: "Picture Disc", artist: song.artist, release_title: album, per_page: 25 }).catch(() => null) : null;
-    const seen = new Set(), all = [...(more?.results || []), ...(found.results || [])].filter(r => !seen.has(r.id) && seen.add(r.id)).filter(r => { const t = plain(r.title || ""); return t.includes(want) && t.includes(who); })
+    const seen = new Set(), all = [...(more?.results || []), ...(found.results || [])].filter(r => !seen.has(r.id) && seen.add(r.id)).filter(r => { const t = plain(r.title || ""); return t.includes(want) && t.includes(who) && sameAlbum(t, want + " " + who); })
       .sort((a, b) => (b.community?.have || 0) - (a.community?.have || 0));
     // Bootlegs often carry other pictures than the album's
     const official = r => !/unofficial|test pressing|white label/i.test(textOf(r));
@@ -372,16 +379,20 @@
     let hurry = 0; // once a good one is known, more popular ones get a moment to catch up
     const settleSoon = o => { if (!first && !hurry && kind(o) === 0 && o.px >= SHARP) hurry = setTimeout(() => { if (!first && alive()) { first = results.flat().filter(Boolean).sort(order)[0]; onFirst([first]); } }, 1000); };
     const check = async i => {
-      const photos = await photosOf(hits[i].id, i, () => alive() && (!first || i <= first.rank)); results[i] = photos.sort(order);
+      const special = isColored(hits[i]) ? flair(textOf(hits[i])) : -1, larger = () => first && size(first) < 3 && special >= first.flair;
+      if (first && !larger()) return;
+      const photos = await photosOf(hits[i].id, i, () => alive() && (!first || i <= first.rank || larger())); for (const o of photos) { o.flair = special; o.far = taste(textOf(hits[i]), cover) % 10; } results[i] = photos.sort(order);
       if (!first && (first = best()) && alive()) onFirst([first]);
       if (photos[0]) settleSoon(photos[0]);
     };
-    // Four releases at a time, none started once a record is found
-    await Promise.all([1, 2, 3, 4].map(async () => { while (alive() && !first && next < hits.length) await check(next++); }));
+    // Four releases at a time. Once a record is found, only those that may have a larger photo of one as special
+    await Promise.all([1, 2, 3, 4].map(async () => { while (alive() && next < hits.length) await check(next++); }));
     clearTimeout(hurry);
     if (!alive()) return null;
     return first ? [first, ...results.flat().filter(o => o && o !== first).sort(order)].slice(0, 8) : [];
   }
+  // A larger photo of a record that is as special and about as close to the cover's colors. The first one gives way to it, once.
+  const larger = (first, others) => others.filter(o => kind(o) === 0 && (o.flair || 0) >= (first.flair || 0) && (o.far || 0) <= (first.far || 0) + 1 && size(o) > size(first) && o.px > first.px * 1.2).sort(order)[0];
   // ---------- Cover Art Archive ----------
   // Needs no token. MusicBrainz knows the pressings, the archive has their photos, often sharper than those on Discogs.
   // It doesn't say how popular a pressing is, so its photos rank after the Discogs ones that are as good.
@@ -398,15 +409,16 @@
     }
     const tint = r => isColored({ formats: [{ text: r.disambiguation }] });
     const cover = await art, off = r => tint(r) ? taste(r.disambiguation, cover) : 99;
-    const hits = (found?.releases || []).filter(r => plain(r.title || "").includes(plain(album))).sort((a, b) => off(a) - off(b)).slice(0, 8);
+    const hits = (found?.releases || []).filter(r => { const t = plain(r.title || ""); return t.includes(plain(album)) && sameAlbum(t + " " + plain((r.disambiguation || "") + " " + (r["release-group"]?.title || "")), plain(album)); }).sort((a, b) => off(a) - off(b)).slice(0, 16);
     await Promise.all(hits.map(async (r, i) => {
       try {
         const base = `https://archive.org/cors/mbid-${r.id}/`, a = await fetch(base + "index.json", { signal: AbortSignal.timeout(9000) }); if (!a.ok) return;
-        const photos = (await a.json()).images.filter(m => m.types.includes("Medium") && !m.types.some(t => t === "Front" || t === "Back")).slice(0, 3);
+        const photos = (await a.json()).images.filter(m => m.types.includes("Medium") && !m.types.some(t => t === "Front" || t === "Back")).slice(0, 4);
         for (const m of photos) {
           if (!alive()) return;
-          const file = `${base}mbid-${r.id}-${m.id}_thumb1200.jpg`, o = await inspect(await download(file), 20 + i, alive, isPicture(r.disambiguation)); if (!o) continue;
-          onPhoto(await archived(o, 20 + i, file, isPicture(r.disambiguation)));
+          let file = `${base}mbid-${r.id}-${m.id}_thumb1200.jpg`; const photo = await download(file).catch(() => download(file = file.replace("_thumb1200", ""))); // older ones have no copy of that size
+          const o = await inspect(photo, 20 + i, alive, isPicture(r.disambiguation)); if (!o) continue;
+          onPhoto({ ...await archived(o, 20 + i, file, isPicture(r.disambiguation)), flair: tint(r) ? flair(r.disambiguation) : 0, far: tint(r) ? off(r) % 10 : 3 });
           if (!o.dark && o.px > SHARP) return; // the other side looks the same
         }
       } catch {}
@@ -417,14 +429,14 @@
   const PATIENCE = 5000;
   async function search(song, alive, onFirst) {
     // Six hours later the photo has to be fetched again, but not looked for again: an album keeps its photo. One picked by hand comes first.
-    const pick = await load("mine:" + song.id) || ls.get("token") && await load("pick7:" + song.id);
+    const pick = await load("mine:" + song.id) || ls.get("token") && await load("pick8:" + song.id);
     if (pick?.[0] === "archive") { try { const o = await inspect(await download(pick[1]), 0, alive, pick[2]); if (o) { const again = [await archived(o, 0, ...pick.slice(1))]; onFirst(again); return again; } } catch {} }
     else if (pick && ls.get("token")) {
       const again = await photosOf(pick[0], 0, alive, pick[1]).catch(() => []);
       if (again.length) { onFirst(again); const others = await photosOf(pick[0], 0, alive).catch(() => []); return [...again, ...others.filter(o => o.from[1] !== pick[1])]; }
     }
     const list = await searchBoth(song, alive, onFirst), top = list?.[0];
-    if (top && !top.archive && kind(top) === 0 && top.px >= SHARP) save("pick7:" + song.id, top.from);
+    if (top && ls.get("token") && kind(top) === 0 && top.px >= SHARP) save("pick8:" + song.id, top.from);
     return list;
   }
   async function searchBoth(song, alive, onFirst) {
@@ -443,11 +455,12 @@
     if (!first && error) throw error;
     if (!alive()) return null;
     await archive;
-    return first ? [first, ...[...own, ...extra].filter(o => o !== first).sort(order)].slice(0, 8) : [];
+    const rest = [...own, ...extra].filter(o => o !== first).sort(order), top = first && larger(first, rest);
+    return first ? [...(top ? [top] : []), first, ...rest.filter(o => o !== top)].slice(0, 8) : [];
   }
   // One search per album, shared by the song that plays and the look ahead
   const searches = new Map();
-  const keptAs = id => (ls.get("token") ? "dg7:" : "ca7:") + id;
+  const keptAs = id => (ls.get("token") ? "dg8:" : "ca8:") + id;
   function lookUp(s) {
     let q = searches.get(s.id); if (q) return q;
     q = { stop: false }; searches.set(s.id, q);
@@ -500,7 +513,7 @@
     for (const [id, q] of searches) if (id !== s.id) { q.stop = true; searches.delete(id); }
     const own = await load("own:" + s.id); if (!alive()) return;
     pick = 0;
-    if (own) { choices = [{ url: own, own: true }]; return showChoice(); }
+    if (own) { choices = [{ url: own.url || own, px: own.px, own: true }]; return showChoice(); }
     const kept = await load(keptAs(s.id)); if (!alive()) return;
     if (kept && Date.now() - kept.at < SIX_HOURS) { choices = kept.list; shownAt = kept.at; pick = Math.min(kept.pick || 0, Math.max(0, choices.length - 1)); lookAhead(); return choices.length ? showChoice() : showNone(nothing()); }
     clear();
@@ -522,8 +535,12 @@
     if (!f || !song || !f.type.startsWith("image/")) return; const mine = ++job, id = song.id, url = URL.createObjectURL(f);
     try { const img = await loadImg(url), d = findDisc(img);
       if (mine !== job) return;
-      if (!d || !d.ok) { tell("Couldn't find a whole record in that photo. Try one taken straight on, with the full disc showing.", true); return; }
-      const cut = cutDisc(img, d).toDataURL("image/webp", 0.92); choices = [{ url: cut, own: true }]; pick = 0; save("own:" + id, cut); showChoice();
+      if (!d || !(d.ok || d.outer >= 0.84)) { tell("Couldn't find a whole record in that picture. Use one taken straight on, with the full disc showing.", true); return; }
+      const px = Math.round(2 * Math.min(d.a, d.b)); if (px < SMALL) { tell(`That picture is too small: the record is only ${px} pixels wide. 800 or more looks sharp.`, true); return; }
+      if (!d.ok) { d.lx = d.x; d.ly = d.y; }
+      const cut = { url: await asText(await finish(img, d, px).convertToBlob({ type: "image/webp", quality: 0.94 })), px }; if (mine !== job) return;
+      choices = [{ ...cut, own: true }]; pick = 0; save("own:" + id, cut); showChoice();
+      tell(px < 600 ? `Your picture is in use. The record is ${px} pixels wide, so it may look soft in full screen.` : "Your picture is in use.");
     } catch { tell("Couldn't open that photo. Try a JPG or PNG.", true); } finally { URL.revokeObjectURL(url); }
   }
 
@@ -995,6 +1012,7 @@ function rvLoadArtwork(url) {
  */
 const RV_GROW = 1.35;
 const RV_GROW_BOTH = 1.15;
+const RV_STRETCH = 1.3; // a photo is enlarged at most this much, but never drawn smaller than Spotify's cover
 const RV_BOTH_SHIFT = 0.66; // how far the record is out of its sleeve, as a share of its width
 
 /* How far the arm on its rest reaches past the record's right edge, as a share of its width */
@@ -1003,7 +1021,7 @@ const RV_TURN_SECONDS = 15; // of the song, per turn of the mouse
 const RV_ARM_SPIN = 100; // degrees the record turns per degree of the arm
 const RV_ARM_REACH = 0.045;
 
-function rvFreeBox(img, root, host, both, arm, inPanel) {
+function rvFreeBox(img, root, host, both, arm, inPanel, px = Infinity) {
   const cover = img.getBoundingClientRect();
   const wide = (both ? 1 + RV_BOTH_SHIFT : 1);
   const reach = arm ? RV_ARM_REACH : 0;
@@ -1043,7 +1061,8 @@ function rvFreeBox(img, root, host, both, arm, inPanel) {
   const cx = cover.left + cover.width / 2;
   const cy = cover.top + cover.height / 2;
   const drift = cover.height * 0.25;
-  for (let k = both ? RV_GROW_BOTH : RV_GROW; k * wide > 0.6; k -= 0.02) {
+  const sharp = Math.max(1, (px * RV_STRETCH) / devicePixelRatio / cover.height);
+  for (let k = Math.min(sharp, both ? RV_GROW_BOTH : RV_GROW); k * wide > 0.6; k -= 0.02) {
     const height = cover.height * k;
     const width = height * (wide + reach);
     // The record keeps the cover's middle line, unless the arm needs a little of the room on its left.
@@ -1451,7 +1470,7 @@ function createRealVinylUI(engine) {
     idleTimer = setTimeout(() => overlay.classList.add("rv-idle"), 2500);
   }, { passive: true, capture: true });
 
-  // A photo can also be dropped on the record, or pasted while the menu is open.
+  // A photo can also be dropped on the record, or pasted.
   const overCover = (e) => mounted && mounted.host.contains(e.target) && [...(e.dataTransfer?.types || [])].includes("Files");
   const markDrop = (on) => overlay.classList.toggle("rv-host-drop", on);
   document.addEventListener("dragover", (e) => {
@@ -1468,10 +1487,10 @@ function createRealVinylUI(engine) {
     engine.useOwnPhoto(e.dataTransfer.files[0]);
   }, true);
   document.addEventListener("paste", (e) => {
-    const photo = menu && [...e.clipboardData.files].find((f) => f.type.startsWith("image/"));
+    const photo = mounted && !e.target.closest?.("input, textarea, [contenteditable]") && [...e.clipboardData.files].find((f) => f.type.startsWith("image/"));
     if (!photo) return;
     e.preventDefault();
-    closeMenu(true);
+    if (menu) closeMenu(true);
     engine.useOwnPhoto(photo);
   });
 
@@ -1486,7 +1505,7 @@ function createRealVinylUI(engine) {
     const b = host.getBoundingClientRect();
     if (!a.width) return;
     const shown = engine.getState().source !== "none";
-    const box = shown ? rvFreeBox(img, root, host, both, armLook !== "off", mounted.surface === "panel") : a;
+    const box = shown ? rvFreeBox(img, root, host, both, armLook !== "off", mounted.surface === "panel", engine.getState().px) : a;
     const side = box.side || 0; // room for the shadow; what is past it is cut off, or the panel would scroll sideways
     if (smooth === true) {
       overlay.classList.add("rv-smooth");
@@ -1838,6 +1857,15 @@ function createRealVinylUI(engine) {
 
     if (vinylOn) {
     item("Use my own photo", () => filePicker.click());
+    item("Find a photo", () => {
+      // Opens in the browser. Nothing is taken from it: the person copies a picture and pastes it here.
+      const a = document.createElement("a");
+      Object.assign(a, { href: engine.getState().find, target: "_blank", rel: "noopener" });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      Spicetify.showNotification?.("Copy a picture that shows the whole record, then come back and press Ctrl+V.");
+    }, { disabled: !state.find });
     if (state.source === "own") item("Remove my photo", () => engine.removeOwnPhoto());
     item("Try another photo", () => engine.tryAnotherPhoto(), { disabled: !state.canTryAnother });
     line();
@@ -2052,10 +2080,10 @@ function createRealVinylUI(engine) {
     turn: by => { ang = (ang + by) % 360; disc.style.transform = `rotate(${ang}deg)`; },
     letGo: speed => { inHand = false; vel = Math.max(-1100, Math.min(1100, speed)); flick = Math.abs(vel) > 150; },
     push: by => { owed += by; },
-    getTimes: () => `${took.map(t => t.join(" ")).join(", ") || "-"}${direct ? "" : ", photos through the proxy"}`,
+    getTimes: () => `${took.map(t => t.join(" ")).join(", ") || "-"}${Object.values(servers).some(n => n <= -3) ? ", photos through the proxy" : ""}`,
     getState: () => { const c = choices[pick]; return {
       source: c ? (c.own ? "own" : c.archive ? "archive" : "discogs") : "none", discogsUrl: discogsLink(c), note: c ? "" : note,
-      canTryAnother: choices.length > 1, crackle: crackOn, hasToken: !!ls.get("token") }; },
+      canTryAnother: choices.length > 1, px: c?.px, find: song && `https://www.google.com/search?${new URLSearchParams({ q: `${song.artist} ${clean(song.album)} vinyl record disc`, udm: 2, tbs: "isz:l" })}`, crackle: crackOn, hasToken: !!ls.get("token") }; },
     onShown: () => update(!song),
     // Switched off or on in the menu
     onSwitch: on => { if (on) { run(); update(true); } else { job++; song = null; for (const q of searches.values()) q.stop = true; searches.clear(); } },

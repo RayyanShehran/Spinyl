@@ -434,6 +434,7 @@ function rvLoadArtwork(url) {
  */
 const RV_GROW = 1.35;
 const RV_GROW_BOTH = 1.15;
+const RV_STRETCH = 1.3; // a photo is enlarged at most this much, but never drawn smaller than Spotify's cover
 const RV_BOTH_SHIFT = 0.66; // how far the record is out of its sleeve, as a share of its width
 
 /* How far the arm on its rest reaches past the record's right edge, as a share of its width */
@@ -442,7 +443,7 @@ const RV_TURN_SECONDS = 15; // of the song, per turn of the mouse
 const RV_ARM_SPIN = 100; // degrees the record turns per degree of the arm
 const RV_ARM_REACH = 0.045;
 
-function rvFreeBox(img, root, host, both, arm, inPanel) {
+function rvFreeBox(img, root, host, both, arm, inPanel, px = Infinity) {
   const cover = img.getBoundingClientRect();
   const wide = (both ? 1 + RV_BOTH_SHIFT : 1);
   const reach = arm ? RV_ARM_REACH : 0;
@@ -482,7 +483,8 @@ function rvFreeBox(img, root, host, both, arm, inPanel) {
   const cx = cover.left + cover.width / 2;
   const cy = cover.top + cover.height / 2;
   const drift = cover.height * 0.25;
-  for (let k = both ? RV_GROW_BOTH : RV_GROW; k * wide > 0.6; k -= 0.02) {
+  const sharp = Math.max(1, (px * RV_STRETCH) / devicePixelRatio / cover.height);
+  for (let k = Math.min(sharp, both ? RV_GROW_BOTH : RV_GROW); k * wide > 0.6; k -= 0.02) {
     const height = cover.height * k;
     const width = height * (wide + reach);
     // The record keeps the cover's middle line, unless the arm needs a little of the room on its left.
@@ -890,7 +892,7 @@ function createRealVinylUI(engine) {
     idleTimer = setTimeout(() => overlay.classList.add("rv-idle"), 2500);
   }, { passive: true, capture: true });
 
-  // A photo can also be dropped on the record, or pasted while the menu is open.
+  // A photo can also be dropped on the record, or pasted.
   const overCover = (e) => mounted && mounted.host.contains(e.target) && [...(e.dataTransfer?.types || [])].includes("Files");
   const markDrop = (on) => overlay.classList.toggle("rv-host-drop", on);
   document.addEventListener("dragover", (e) => {
@@ -907,10 +909,10 @@ function createRealVinylUI(engine) {
     engine.useOwnPhoto(e.dataTransfer.files[0]);
   }, true);
   document.addEventListener("paste", (e) => {
-    const photo = menu && [...e.clipboardData.files].find((f) => f.type.startsWith("image/"));
+    const photo = mounted && !e.target.closest?.("input, textarea, [contenteditable]") && [...e.clipboardData.files].find((f) => f.type.startsWith("image/"));
     if (!photo) return;
     e.preventDefault();
-    closeMenu(true);
+    if (menu) closeMenu(true);
     engine.useOwnPhoto(photo);
   });
 
@@ -925,7 +927,7 @@ function createRealVinylUI(engine) {
     const b = host.getBoundingClientRect();
     if (!a.width) return;
     const shown = engine.getState().source !== "none";
-    const box = shown ? rvFreeBox(img, root, host, both, armLook !== "off", mounted.surface === "panel") : a;
+    const box = shown ? rvFreeBox(img, root, host, both, armLook !== "off", mounted.surface === "panel", engine.getState().px) : a;
     const side = box.side || 0; // room for the shadow; what is past it is cut off, or the panel would scroll sideways
     if (smooth === true) {
       overlay.classList.add("rv-smooth");
@@ -1277,6 +1279,15 @@ function createRealVinylUI(engine) {
 
     if (vinylOn) {
     item("Use my own photo", () => filePicker.click());
+    item("Find a photo", () => {
+      // Opens in the browser. Nothing is taken from it: the person copies a picture and pastes it here.
+      const a = document.createElement("a");
+      Object.assign(a, { href: engine.getState().find, target: "_blank", rel: "noopener" });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      Spicetify.showNotification?.("Copy a picture that shows the whole record, then come back and press Ctrl+V.");
+    }, { disabled: !state.find });
     if (state.source === "own") item("Remove my photo", () => engine.removeOwnPhoto());
     item("Try another photo", () => engine.tryAnotherPhoto(), { disabled: !state.canTryAnother });
     line();
