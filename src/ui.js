@@ -429,10 +429,13 @@ function rvLoadArtwork(url) {
   return new Promise((resolve) => {
     const img = new Image();
     img.crossOrigin = "anonymous";
-    img.onload = () => resolve(img);
+    img.onload = () => {
+      if (img.src.startsWith("blob:")) URL.revokeObjectURL(img.src);
+      resolve(img);
+    };
     img.onerror = async () => {
       // A copy cached from an ordinary <img> may not be readable, so ask for a fresh one.
-      if (img.src.startsWith("blob:")) return resolve(null);
+      if (img.src.startsWith("blob:")) return URL.revokeObjectURL(img.src), resolve(null);
       try {
         img.src = URL.createObjectURL(await (await fetch(url, { cache: "reload" })).blob());
       } catch {
@@ -1166,7 +1169,7 @@ function createRealVinylUI(engine) {
     for (let el = mounted.host; el.parentElement && el.parentElement !== document.body; el = el.parentElement)
       for (const other of el.parentElement.children) if (other !== el) hush(other, 5);
     // Nothing is left to scroll to
-    for (let el = mounted.host; el !== mounted.root.parentElement; el = el.parentElement)
+    for (let el = mounted.host; el && el !== mounted.root.parentElement; el = el.parentElement)
       if (!bare.still.has(el) && el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY)) {
         bare.still.add(el);
         el.scrollTop = 0;
@@ -2060,6 +2063,7 @@ function createRealVinylUI(engine) {
       `background: ${backdrop.isConnected ? `on, ${backdrop.children.length} layer(s)` : "off"}; still painted: ${mounted ? washes(mounted.root).map(([el, n]) => `${path(el).split(" < ")[0]} ${n}`).join(", ") || "nothing" : "-"}`,
       `lyrics: ${lyricsOn ? "on" : "off"}, ${words.lines ? `${words.lines.length} lines${words.synced ? "" : ", not timed"}` : "-"}, problem: ${engine.getLyricsProblem()}`,
       `saved records: ${engine.getSaved()}`,
+      `memory: ${engine.getMemory()}`,
       `albums looked up:\n  ${engine.getHistory()}`,
       ...big.filter((el) => el === mounted?.img || !el.closest("#Desktop_LeftSidebar_Id, .YourLibraryX, .Root__nav-bar, #main-view, .Root__main-view")).slice(0, 5).map((el) => {
         const r = el.getBoundingClientRect();

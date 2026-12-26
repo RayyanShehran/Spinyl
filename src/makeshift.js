@@ -132,12 +132,13 @@
     return c;
   }
 
-  let presser = null;
+  let presser = null, pressing = 0, pressed = 0; // ends after a short rest, like the ones that check photos
   function press(cover, made, seed, size = FULL) {
     const [design, color] = made.split(":");
-    presser ||= new Worker(URL.createObjectURL(new Blob([`${readCover};${pressCover};
-      onmessage=async({data:{cover,design,color,seed,size},ports:[to]})=>{try{const c=pressCover(cover,readCover(cover),design,color,seed,size);to.postMessage(await c.convertToBlob({type:"image/webp",quality:.94}))}catch(e){to.postMessage(null)}}`], { type: "text/javascript" })));
-    return new Promise((res, rej) => { const { port1, port2 } = new MessageChannel(); port1.onmessage = ({ data }) => { port1.close(); data ? res(asText(data)) : rej(new Error("design")); }; presser.onerror = rej;
+    presser ||= new Worker(URL.createObjectURL(new Blob([`${TIDY}${readCover};${pressCover};
+      onmessage=async({data:{cover,design,color,seed,size},ports:[to]})=>{try{const c=pressCover(cover,readCover(cover),design,color,seed,size);to.postMessage(await c.convertToBlob({type:"image/webp",quality:.94}))}catch(e){to.postMessage(null)}finally{cover.close();tidy()}}`], { type: "text/javascript" })));
+    return new Promise((res, rej) => { const { port1, port2 } = new MessageChannel(); clearTimeout(pressed); pressing++;
+      port1.onmessage = ({ data }) => { port1.close(); if (!--pressing) pressed = setTimeout(() => { presser.terminate(); presser = null; }, REST); data ? res(asText(data)) : rej(new Error("design")); }; presser.onerror = rej;
       presser.postMessage({ cover, design, color: +color || 0, seed, size }, [port2]); });
   }
   // The designs for an album, the one that suits it best first. The same album always gets the same ones.
