@@ -1816,7 +1816,7 @@ function createRealVinylUI(engine) {
 
   async function applyTint() {
     if (!mounted || holding) return;
-    if (!tintOn) return showTint(false);
+    if (!tintOn || engine.leavesOut("motion")) return showTint(false);
     // The last colors stay until the new ones are ready
     if (backdrop.lastElementChild) showTint(true);
     // The same artwork has another address in each view, and the one in full screen can't always be read. So go by the artwork itself.

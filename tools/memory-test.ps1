@@ -1,6 +1,7 @@
-# Compares Spotify's memory while songs are skipped: first without Real Vinyl, then with it.
-# It restarts Spotify twice, skips songs by itself, and always puts Real Vinyl back at the end.
-param([int]$Skips = 30, [int]$Every = 4, [int]$Settle = 60)
+# Compares Spotify's memory while songs are skipped: with all of Real Vinyl, then with fewer and fewer of its parts, then without it.
+# It restarts Spotify each time, skips songs by itself, and always puts Real Vinyl back at the end.
+#   -Only all,none   runs just these. The others are ahead, photos and motion.
+param([string[]]$Only = @("all", "ahead", "photos", "motion", "none"), [int]$Skips = 15, [int]$Every = 4, [int]$Settle = 60)
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot
 $out = Join-Path ([IO.Path]::GetTempPath()) "real-vinyl-memory.txt"
@@ -54,6 +55,18 @@ function Write-Row($name, $when) {
   Write-Host $line
   $script:lines += $line
 }
+# What each run leaves out, on top of the one before it
+$parts = @{
+  all    = ""
+  ahead  = "ahead"               # albums from the queue, downloads and the ones played most aren't prepared
+  photos = "ahead photos"        # and nothing is looked up: made-up records only
+  motion = "ahead photos motion" # and no turning and no background
+}
+function Install-With($leftOut) {
+  $code = [IO.File]::ReadAllText((Join-Path $root "real-vinyl.js"))
+  $code = $code.Replace('const LEFT_OUT = ""', "const LEFT_OUT = `"$leftOut`"")
+  [IO.File]::WriteAllText((Join-Path $env:APPDATA "spicetify/Extensions/real-vinyl.js"), $code)
+}
 function Invoke-Run($name) {
   spicetify apply | Out-Null
   Start-Sleep 5
@@ -74,7 +87,7 @@ function Invoke-Run($name) {
     Start-Sleep $Every
     $now = Get-Song
     if ($now) { $songs[$now] = 1 }
-    if ($i % 10 -eq 0) { Write-Row $name "$i skips" }
+    if ($i % 5 -eq 0) { Write-Row $name "$i skips" }
   }
   Start-Sleep 45
   Write-Row $name "45 s later"
@@ -85,20 +98,26 @@ function Invoke-Run($name) {
 $byKey = $false
 $lines = @("MB        when            window  graphics   main  other     all")
 $version = (Select-String -Path (Join-Path $root "real-vinyl.js") -Pattern 'const VERSION = "(\w+)"').Matches[0].Groups[1].Value
-Write-Host "This takes about $([math]::Ceiling(2 * ($Settle + $Skips * $Every + 75) / 60)) minutes. Spotify restarts twice. Stay close for the first two minutes of each half, in case it asks you to press play.`n"
+$Only = @($Only -split ",")
+Write-Host "This takes about $([math]::Ceiling($Only.Count * ($Settle + $Skips * $Every + 85) / 60)) minutes and restarts Spotify $($Only.Count) times. It beeps if it needs you to press play.`n"
 Write-Host $lines[0]
-Copy-Item (Join-Path $root "real-vinyl.js") (Join-Path $env:APPDATA "spicetify/Extensions/") -Force
-$finished = $false
+$gone = $false
 try {
-  spicetify config extensions real-vinyl.js- | Out-Null
-  Invoke-Run "without"
-  $finished = $true
+  foreach ($name in $Only) {
+    if ($name -eq "none") {
+      spicetify config extensions real-vinyl.js- | Out-Null
+      $gone = $true
+    } else { Install-With $parts[$name] }
+    Invoke-Run $name
+    if ($gone) { spicetify config extensions real-vinyl.js | Out-Null; $gone = $false }
+  }
 } finally {
-  spicetify config extensions real-vinyl.js | Out-Null
-  if (-not $finished) { spicetify apply | Out-Null } # stopped early: Real Vinyl is back all the same
+  # All of it back, also after an error or Ctrl+C
+  Install-With ""
+  if ($gone) { spicetify config extensions real-vinyl.js | Out-Null }
+  spicetify apply | Out-Null
+  $lines += "Real Vinyl $version, $Skips skips, one every $Every s"
+  $lines | Set-Content $out
+  $lines | Set-Clipboard
 }
-Invoke-Run "with"
-$lines += "Real Vinyl $version, $Skips skips, one every $Every s"
-$lines | Set-Content $out
-$lines | Set-Clipboard
-Write-Host "`nDone. The result is copied, so paste it with Ctrl+V. Real Vinyl is on again."
+Write-Host "`nDone. The result is copied, so paste it with Ctrl+V. All of Real Vinyl is on again."

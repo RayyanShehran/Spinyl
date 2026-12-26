@@ -7,7 +7,8 @@
   if (!S || !S.Player || !S.Player.data || !S.Platform || !document.body) { setTimeout(realVinyl, 300); return; }
   if (window.__realVinyl) return;
 
-  const VERSION = "13d9f2a";
+  const VERSION = "a1e12b3";
+  const LEFT_OUT = ""; // only tools/memory-test.ps1 fills this in: parts that stay off, to see what each one costs
   const KEY = "real-vinyl:", SIZE = 900, FULL = 1080, SIX_HOURS = 6 * 3600e3;
   const ls = { get: k => { try { return localStorage.getItem(KEY + k); } catch { return null; } },
                set: (k, v) => { try { localStorage.setItem(KEY + k, v); } catch {} } };
@@ -762,7 +763,7 @@
   }
   // The records of the next albums in the queue, so they are there when their songs start
   async function lookAhead() {
-    if (!song || searches.size || !navigator.onLine) return;
+    if (!song || searches.size || !navigator.onLine || LEFT_OUT.includes("ahead")) return;
     const next = new Map((S.Queue?.nextTracks || []).slice(0, 15).map(t => asSong(t.contextTrack || t)).filter(s => s && s.album && s.artist && s.id !== song.id).map(s => [s.id, s]));
     for (const s of [...next.values()].slice(0, 3)) try { if (await prepare(s, SIX_HOURS / 2)) return true; } catch {}
   }
@@ -801,7 +802,7 @@
     for (let i = 0; i < 10; i++) { const t = performance.now(); await new Promise(r => setTimeout(r, 20)); late += performance.now() - t - 20; } return !document.hidden && late / 10 > 20; }
   const savesDownloads = () => ls.get("downloads") !== "0";
   async function tend() {
-    if (tending || !song || !ui.isOn()) return; tending = true;
+    if (tending || !song || !ui.isOn() || LEFT_OUT.includes("ahead")) return; tending = true;
     try {
       if (Date.now() - tidied > 15 * 60e3) { tidied = Date.now(); await tidyUp(); }
       if (searches.size || !navigator.onLine || (check && !check.ready) || await lookAhead()) return;
@@ -1104,7 +1105,7 @@
     const own = await load("own:" + s.id); if (!alive()) return;
     pick = 0;
     if (own) { choices = [{ url: own.url || own, px: own.px, own: true }]; return showChoice(); }
-    const kept = await recall(s.id); if (!alive()) return;
+    const kept = !LEFT_OUT.includes("photos") && await recall(s.id); if (!alive()) return;
     if (kept && (!kept.old || !navigator.onLine || (kept.list.length && !kept.part))) {
       if (kept.old && navigator.onLine) setTimeout(() => { if (alive()) lookUp(s); }, 10e3); // for the next time
       const real = choices = kept.list; foundAt = kept.at; pick = Math.min(kept.pick || 0, Math.max(0, real.length - 1)); const off = await offColor(s, real); if (!alive()) return;
@@ -1113,7 +1114,7 @@
       return showAgain(s, alive, kept);
     }
     clear();
-    if (!navigator.onLine) { away = {}; return showMade(s, alive); }
+    if (!navigator.onLine || LEFT_OUT.includes("photos")) { away = {}; return showMade(s, alive); }
     if (!ui.isShown()) { song = null; return; } // don't search while hidden
     showNone("Looking for the real record…");
     try {
@@ -1158,7 +1159,7 @@
   // loaded again a little earlier, so nothing changes to the eye.
   setInterval(() => {
     const c = choices[pick]; for (const o of choices) if (o !== c && o.url && age(o) >= SIX_HOURS) expire(o);
-    if (away) comeBack();
+    if (away && !LEFT_OUT) comeBack();
     else if (c && age(c) >= SIX_HOURS) update(true);
     else if (c && age(c) > SIX_HOURS - SOON && navigator.onLine && !c.loading) { const id = song.id, list = choices; renew(c).then(() => { if (song?.id !== id || choices !== list) return; if (choices[pick] === c) showChoice(); const real = list.filter(o => !o.made); keep(id, { at: foundAt, list: real, pick: real.indexOf(c) }); }).catch(() => {}); }
     tend();
@@ -1191,7 +1192,7 @@
       ang = (ang + vel * dt + step) % 360; disc.style.transform = `rotate(${ang}deg)`;
     }
     crackle(S.Player.isPlaying() && choices.length > 0);
-    if (!ui.isOn()) running = false;
+    if (!ui.isOn() || LEFT_OUT.includes("motion")) running = false;
     else if (document.hidden || !ui.isShown() || (!vel && !inHand && Math.abs(owed) < 0.05 && !S.Player.isPlaying())) pause = setTimeout(wake, 300);
     else requestAnimationFrame(frame);
   }
@@ -3024,7 +3025,7 @@ function createRealVinylUI(engine) {
 
   async function applyTint() {
     if (!mounted || holding) return;
-    if (!tintOn) return showTint(false);
+    if (!tintOn || engine.leavesOut("motion")) return showTint(false);
     // The last colors stay until the new ones are ready
     if (backdrop.lastElementChild) showTint(true);
     // The same artwork has another address in each view, and the one in full screen can't always be read. So go by the artwork itself.
@@ -3547,7 +3548,7 @@ function createRealVinylUI(engine) {
     setDesign: made => { if (wear(made)) choose(); },
     setSavesDownloads: on => { ls.set("downloads", on ? "1" : "0"); if (on) tend(); },
     getLyrics, getLyricsProblem: () => lyricsProblem || "none",
-    getVersion: () => VERSION,
+    getVersion: () => VERSION, leavesOut: part => LEFT_OUT.includes(part),
     getMemory: () => { const m = performance.memory; return `${m ? `${Math.round(m.usedJSHeapSize / 1048576)} MB of scripts in all of Spotify` : "-"}, ${crew.length} photo workers, ${line.length} photos waiting, ${searches.size} searches, ${document.getElementsByTagName("*").length} elements, computer: ${navigator.deviceMemory || "?"}+ GB, ${navigator.hardwareConcurrency} threads${pressure && `, processor ${pressure}`}`; },
     getSaved: () => `${listing}, ${ready.size} known, saving downloads: ${savesDownloads() ? "on" : "off"}, often played: ${often().length}${away ? ", waiting for a connection" : ""}`,
     setCrackle: on => { crackOn = on; ls.set("crackle", on ? "1" : "0"); if (on) startCrackle(); },

@@ -148,7 +148,7 @@ For anything else, choose **Copy problem report** in the menu and add it to a [n
 
 ## Change the code
 
-`tools/memory-test.ps1` compares Spotify's memory without and with Real Vinyl while songs are skipped (Windows, about 9 minutes, restarts Spotify twice).
+`tools/memory-test.ps1` measures Spotify's memory while songs are skipped, with parts of Real Vinyl switched off one by one (Windows, about 17 minutes, restarts Spotify several times).
 
 `real-vinyl.js` is built, so edit the files in `src/` and run `npm run build` (needs Python and Node.js).
 
