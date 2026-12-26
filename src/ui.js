@@ -11,7 +11,7 @@
  *   push(degrees)     turns the record smoothly while the arm is moved
  *   fit(width)        the record is now this wide on the page
  *   settings          { get(key), set(key, text) }
- *   getState() -> { source: "discogs" | "archive" | "own" | "none", discogsUrl, note,
+ *   getState() -> { source: "discogs" | "archive" | "made" | "own" | "none", discogsUrl, note,
  *                   canTryAnother, crackle, hasToken }
  *   onShown()         the record came on screen
  *   useOwnPhoto(file), removeOwnPhoto(), tryAnotherPhoto(), setCrackle(on), setToken(text)
@@ -65,6 +65,7 @@ function rvArmProgress(angle) {
 /* ----------------------------------------------------------------- tonearm
  * onDrag(degrees, progress) runs while the arm is moved by hand.
  * onDrop(progress, cancelled) runs when the arm is let go: 0..1 on the record, null beside it.
+ * onTap() runs when it is only tapped.
  * getLabel(progress) is the text shown next to the needle meanwhile.
  */
 /* The end of a drag also counts as a click on whatever is under the mouse. */
@@ -74,7 +75,7 @@ function rvSwallowClick() {
   setTimeout(() => removeEventListener("click", swallow, true));
 }
 
-function rvCreateTonearm({ onDrop, onDrag, getLabel }) {
+function rvCreateTonearm({ onDrop, onDrag, onTap, getLabel }) {
   const { pivot, arm, base, shadowPad: pad, armLength: L } = RV_GEO;
   const root = document.createElement("div");
   root.className = "rv-tonearm";
@@ -98,7 +99,7 @@ function rvCreateTonearm({ onDrop, onDrag, getLabel }) {
   const metal = layer(RV_SPRITES.graphite.arm, arm);
   const grip = document.createElement("div"); // wider than the arm, so it is easy to grab
   grip.className = "rv-grip";
-  const GRIP = [-5, 4, 10, L + 4];
+  const GRIP = [-6.5, 4, 13, L + 6];
   grip.style.cssText =
     `left:${pivot.x + GRIP[0]}%;top:${pivot.y + GRIP[1]}%;width:${GRIP[2]}%;height:${GRIP[3]}%;` +
     `transform-origin:50% ${(-GRIP[1] / GRIP[3]) * 100}%`;
@@ -190,6 +191,7 @@ function rvCreateTonearm({ onDrop, onDrag, getLabel }) {
     } else target = back;
     wake();
     if (moved) onDrop(progress, !dropped);
+    else if (dropped) onTap();
   };
   grip.addEventListener("pointerdown", (e) => {
     if (e.button) return;
@@ -428,6 +430,14 @@ function rvLoadArtwork(url) {
   });
 }
 
+async function rvLoadFirst(urls) {
+  for (const url of new Set(urls)) {
+    const img = /^(https?|blob|data):/.test(url) && (await rvLoadArtwork(url));
+    if (img) return img;
+  }
+  return null;
+}
+
 /* ------------------------------------------------------------ record size
  * The record may grow past the cover's square, but not over anything Spotify
  * shows around it. Returns a box in viewport pixels.
@@ -531,7 +541,7 @@ function rvCurrentTrack() {
   const item = Spicetify.Player.data?.item || Spicetify.Player.data?.track;
   if (!item) return null;
   const meta = item.metadata || {};
-  const urls = [meta.image_xlarge_url, meta.image_large_url, meta.image_url, ...(item.images || []).map((i) => i.url)].filter(Boolean);
+  const urls = [meta.image_xlarge_url, meta.image_large_url, meta.image_url, ...(item.images || []).map((i) => i.url)].filter(Boolean).map((u) => u.replace("spotify:image:", "https://i.scdn.co/image/"));
   return { uri: item.uri, urls, artIds: new Set(urls.map(rvArtId).filter(Boolean)) };
 }
 
@@ -739,6 +749,8 @@ function createRealVinylUI(engine) {
       engine.push(degrees * RV_ARM_SPIN);
       if (progress !== null) showPosition(armTime(progress));
     },
+    // As with a tap on Spotify's own button. The arm lifts and swings back by itself.
+    onTap: () => Spicetify.Player.togglePlay(),
     getLabel: (progress) => (progress === null ? "Pause" : clock(progress * Spicetify.Player.getDuration())),
     onDrop(progress, cancelled) {
       const player = Spicetify.Player;
@@ -1188,12 +1200,15 @@ function createRealVinylUI(engine) {
     if (!tintOn) return showTint(false);
     // The last colors stay until the new ones are ready
     if (backdrop.lastElementChild) showTint(true);
-    const url = mounted.img.currentSrc || mounted.img.src;
+    // The same artwork has another address in each view, and the one in full screen can't always be read. So go by the artwork itself.
+    const track = rvCurrentTrack();
+    const own = mounted.img.currentSrc || mounted.img.src;
+    const url = rvArtId(own) || own;
     const { source } = engine.getState();
     const key = url + (needsRecord ? ` ${source === "none" ? "" : engine.element.dataset.photo}` : "");
     if (colorsFor !== key) {
       colorsFor = key;
-      const cover = await rvLoadArtwork(url);
+      const cover = await rvLoadFirst([...(track?.urls || []).filter((u) => !rvArtId(own) || rvArtId(u) === url), own]);
       artRead = !!cover;
       if (colorsFor !== key) return; // the song changed meanwhile
       if (!cover) setTimeout(() => colorsFor === key && ((colorsFor = ""), queueSync()), 4000); // try again
@@ -1289,7 +1304,7 @@ function createRealVinylUI(engine) {
       Spicetify.showNotification?.("Copy a picture that shows the whole record, then come back and press Ctrl+V.");
     }, { disabled: !state.find });
     if (state.source === "own") item("Remove my photo", () => engine.removeOwnPhoto());
-    item("Try another photo", () => engine.tryAnotherPhoto(), { disabled: !state.canTryAnother });
+    item(state.source === "made" && !state.real ? "Try another design" : "Try another photo", () => engine.tryAnotherPhoto(), { disabled: !state.canTryAnother });
     line();
     item("Vinyl crackle", (on) => engine.setCrackle(on), { checked: !!state.crackle });
     item("Tonearm", () => {
@@ -1412,9 +1427,11 @@ function createRealVinylUI(engine) {
       `note: ${engine.getState().note}`,
       `track: ${track ? [...track.artIds].join(", ") || "no artwork ids" : "none"}`,
       `surfaces: ${RV_SURFACES.map((s) => `${s.name}=${!!s.find()}`).join(", ")}`,
+      `last search: ${engine.getSearch()}`,
       `last search, seconds: ${engine.getTimes()}`,
       `background: ${backdrop.isConnected ? `on, ${backdrop.children.length} layer(s)` : "off"}; still painted: ${mounted ? washes(mounted.root).map(([el, n]) => `${path(el).split(" < ")[0]} ${n}`).join(", ") || "nothing" : "-"}`,
-      ...big.slice(0, 12).map((el) => {
+      `albums looked up:\n  ${engine.getHistory()}`,
+      ...big.filter((el) => el === mounted?.img || !el.closest("#Desktop_LeftSidebar_Id, .YourLibraryX, .Root__nav-bar, #main-view, .Root__main-view")).slice(0, 5).map((el) => {
         const r = el.getBoundingClientRect();
         return `- ${el.tagName.toLowerCase()} ${Math.round(r.width)}x${Math.round(r.height)} at ${Math.round(r.left)},${Math.round(r.top)} art ${rvArtId(el.currentSrc || el.src) || "none"}\n  ${path(el)}`;
       }),
