@@ -1220,10 +1220,13 @@ function rvCreateTonearm({ onDrop, onDrag, onTap, getLabel }) {
     drag.skip = wanted > end + RV_SKIP.next ? "next" : wanted < rest - RV_SKIP.back ? "back" : null;
     const free = Math.min(end, Math.max(rest, wanted));
     target = free + Math.min(RV_SKIP.next + 2, Math.max(-RV_SKIP.back - 2, wanted - free)) * RV_SKIP_GIVE;
-    onDrag(target - before, drag.skip ? null : onRecord(target));
+    // Only the grooves turn the record: beside it, and lifted over the label, the needle touches nothing
+    const groove = (a) => Math.min(end, Math.max(rvArmAngle(0), a));
+    onDrag(groove(target) - groove(before), drag.skip ? null : onRecord(target));
     const a = (target * Math.PI) / 180;
     label.hidden = false;
     label.textContent = getLabel(onRecord(target), drag.skip);
+    label.hidden = !label.textContent;
     label.style.left = `min(${pivot.x - Math.sin(a) * L}%, 100% - var(--rv-edge, 34px))`;
     label.style.top = `${pivot.y + Math.cos(a) * L}%`;
     wake();
@@ -1815,9 +1818,9 @@ function createRealVinylUI(engine) {
       const player = Spicetify.Player;
       if (!lifted) {
         lifted = { wasPlaying: player.isPlaying(), start: player.getProgress() };
-        if (lifted.wasPlaying) player.pause();
+        if (lifted.wasPlaying) engine.expect(false), player.pause();
       }
-      engine.push(degrees * RV_ARM_SPIN);
+      if (degrees) engine.push(degrees * RV_ARM_SPIN);
       if (progress !== null) showPosition(armTime(progress));
     },
     // As with a tap on Spotify's own button. The arm lifts and swings back by itself.
@@ -1830,7 +1833,7 @@ function createRealVinylUI(engine) {
       play ? player.play() : player.pause();
       tick();
     },
-    getLabel: (progress, skip) => (skip ? { next: "Next song", back: "Previous song" }[skip] : progress === null ? "Pause" : clock(progress * Spicetify.Player.getDuration())),
+    getLabel: (progress, skip) => (skip ? { next: "Next song", back: "Previous song" }[skip] : progress === null ? (lifted?.wasPlaying ? "Pause" : "") : clock(progress * Spicetify.Player.getDuration())),
     onDrop(progress, cancelled, skip) {
       const player = Spicetify.Player;
       const { wasPlaying, start } = lifted;
@@ -2111,6 +2114,33 @@ function createRealVinylUI(engine) {
   let smoothTimer = 0;
   let holding = null; // while Spotify changes its cover, see holdStill
   let lastBox = null; // where the record was last on screen
+  let moving = false; // Spotify is still sliding its cover in
+  let placedAt = ""; // where the cover was when the record was placed
+  const spots = new Map(); // where the record sits on the cover, per view, in cover widths
+  const coverAt = () => {
+    const r = mounted.img.getBoundingClientRect();
+    return [r.left, r.top, r.width].map(Math.round).join();
+  };
+  // Follows the cover until it has come to rest inside the view
+  function settle() {
+    const { img, root } = mounted;
+    const until = performance.now() + 4000;
+    let at = "";
+    let still = 0;
+    moving = true;
+    const look = () => {
+      if (!moving || mounted?.img !== img || holding) return void (moving = false);
+      const now = coverAt();
+      const [r, v] = [img, root].map((el) => el.getBoundingClientRect());
+      const inside = r.left >= v.left - 1 && r.right <= v.right + 1;
+      still = now === at && inside ? still + 1 : 0;
+      at = now;
+      if (still < 8 && performance.now() < until) return void requestAnimationFrame(look);
+      moving = false;
+      guarded(() => (applyClean(), place()));
+    };
+    requestAnimationFrame(look);
+  }
   function place(smooth) {
     if (!mounted || holding) return;
     const { img, host, root } = mounted;
@@ -2118,7 +2148,14 @@ function createRealVinylUI(engine) {
     const b = host.getBoundingClientRect();
     if (!a.width) return;
     const shown = engine.getState().source !== "none";
-    const box = shown ? rvFreeBox(img, root, host, both, armLook !== "off", mounted.surface === "panel", bare ? innerHeight / 2 : undefined) : a;
+    // While Spotify slides or grows the cover into place there is no telling how much room it will have. The record then keeps
+    // the place on the cover that it had before.
+    const key = [mounted.surface, both, !!bare, armLook === "off", img.offsetWidth, innerWidth, innerHeight].join();
+    const known = moving && spots.get(key);
+    const at = (s) => ({ left: a.left + s.x * a.width, top: a.top + s.y * a.width, width: s.w * a.width, height: s.h * a.width, side: s.side * a.width });
+    const box = known ? { ...at(known), right: a.left + (known.x + known.w) * a.width, bottom: a.top + (known.y + known.h) * a.width } : shown ? rvFreeBox(img, root, host, both, armLook !== "off", mounted.surface === "panel", bare ? innerHeight / 2 : undefined) : a;
+    if (shown && !moving) spots.set(key, { x: (box.left - a.left) / a.width, y: (box.top - a.top) / a.width, w: box.width / a.width, h: box.height / a.width, side: (box.side || 0) / a.width });
+    placedAt = coverAt();
     const side = box.side || 0; // room for the shadow; what is past it is cut off, or the panel would scroll sideways
     if (smooth === true) {
       overlay.classList.add("rv-smooth");
@@ -2170,6 +2207,10 @@ function createRealVinylUI(engine) {
   };
   const resizes = new ResizeObserver(() => { place(); placeSoon(); });
   addEventListener("resize", placeSoon);
+  // Moving the cover changes nothing that the watchers see
+  for (const type of ["transitionend", "animationend"]) document.addEventListener(type, (e) => {
+    if (mounted && !holding && !moving && e.target.contains?.(mounted.img) && coverAt() !== placedAt) placeSoon();
+  }, true);
 
   // Only a real record hides the cover. Without one the overlay holds just the options button.
   function dress(on) {
@@ -2206,8 +2247,10 @@ function createRealVinylUI(engine) {
     host.setAttribute("data-rv-host", "");
     dress(engine.getState().source !== "none");
     host.append(overlay);
+    moving = true;
     applyClean();
     place();
+    settle();
     resizes.observe(img);
     resizes.observe(root);
     engine.onShown();
@@ -2237,6 +2280,22 @@ function createRealVinylUI(engine) {
     overlay.style.top = `${parseFloat(overlay.style.top) + lastBox.top - b.top}px`;
     requestAnimationFrame(() => guarded(watchChange));
   }
+  /* Whether Spotify shows something else in the cover's place, such as the lyrics, a video or the queue. Then the record has to go
+   * at once. Only in full screen: in the panel the text moves up while the cover is changed. */
+  function otherView() {
+    if (mounted.surface !== "fullscreen") return false;
+    const b = lastBox || overlay.getBoundingClientRect();
+    let lines = 0;
+    for (const el of mounted.root.querySelectorAll("*")) {
+      if (el.closest(`${OURS}, [data-rv-hush]`)) continue;
+      const text = [...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim());
+      if (!text && el.tagName !== "VIDEO") continue;
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height || r.left > b.right || r.right < b.left || r.top > b.bottom - b.height * 0.1 || r.bottom < b.top + b.height * 0.1 || !el.checkVisibility({ visibilityProperty: true })) continue;
+      if (!text ? r.height > b.height * 0.5 : ++lines >= 3) return true;
+    }
+    return false;
+  }
   const veil = (img) => {
     if (!holding.veiled.has(img)) holding.veiled.add(img), img.setAttribute("data-rv-cover", "");
   };
@@ -2247,7 +2306,7 @@ function createRealVinylUI(engine) {
     const now = performance.now();
     const track = rvCurrentTrack();
     const found = track && rvFindCover(track);
-    if (now > h.until || !isOpen()) {
+    if (now > h.until || !isOpen() || (!found && otherView())) {
       unmount(found);
       return sync();
     }
@@ -2273,7 +2332,7 @@ function createRealVinylUI(engine) {
     const track = rvCurrentTrack();
     const found = track && rvFindCover(track);
     const same = found && mounted && found.img === mounted.img && overlay.parentElement === mounted.host && mounted.img.parentElement === mounted.host;
-    if (mounted && !same && (!found || found.root === mounted.root)) {
+    if (mounted && !same && (!found || found.root === mounted.root) && (found || !otherView())) {
       holdStill(400);
       if (holding) return;
     }
@@ -2368,6 +2427,7 @@ function createRealVinylUI(engine) {
     if (!mounted || holding || document.hidden) return;
     if (undoTint) clearWashes();
     if (bare) hushBars();
+    if (!moving && coverAt() !== placedAt) place();
   }, 1500);
   function showTint(on) {
     if (!on) {
