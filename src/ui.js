@@ -488,6 +488,8 @@ function rvCreditSpot(box, root, width, height, inPanel) {
 }
 
 /* mid: where the middle should be, if not the cover's. Every record gets the same size, whatever its photo's. */
+const RV_CARD_GAP = 20; // between the record and a card below it
+const rvPainted = (style) => style.backgroundImage !== "none" || !/^(transparent|rgba\(.*, 0\))$/.test(style.backgroundColor);
 function rvFreeBox(img, root, host, both, arm, inPanel, mid) {
   const cover = img.getBoundingClientRect();
   const wide = (both ? 1 + RV_BOTH_SHIFT : 1);
@@ -506,12 +508,21 @@ function rvFreeBox(img, root, host, both, arm, inPanel, mid) {
   const hits = (a, b, pad) => a.left < b.right + pad && a.right > b.left - pad && a.top < b.bottom + pad && a.bottom > b.top - pad;
   // Hidden controls count too, so the record keeps its size when they come and go.
   const others = [];
+  let cards = false;
   for (const el of root.querySelectorAll("*")) {
     if (host.contains(el) || el.contains(host) || el.closest(".rv-bg, .rv-credit, [data-rv-hush]")) continue;
     const text = [...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim());
     const sticky = getComputedStyle(el).position === "sticky"; // a header the record would slide under
-    if (!sticky && !text && !el.matches("img, video, button, svg, input")) continue;
     let r = el.getBoundingClientRect();
+    // Cards that stick up from below, such as the credits. Not only what is written on them: they would cover the record's lower edge.
+    if (!inPanel && r.width > 80 && r.width < area.right - area.left - 4 && r.height > 40 && r.top > cover.top + cover.height / 2 && r.top < area.bottom && rvPainted(getComputedStyle(el))) {
+      others.push({ left: r.left, right: r.right, width: r.width, height: r.height + RV_CARD_GAP, top: Math.max(r.top - RV_CARD_GAP, cover.top + cover.height / 2), bottom: r.bottom });
+      cards = true;
+      continue;
+    }
+    // The top bar, if it has a color of its own
+    if (!inPanel && r.width > 80 && r.height > 20 && r.height < 140 && r.bottom <= cover.top && rvPainted(getComputedStyle(el))) others.push(r);
+    if (!sticky && !text && !el.matches("img, video, button, svg, input")) continue;
     if (text && !sticky) {
       // The words, not the full-width box around them
       const range = document.createRange();
@@ -527,7 +538,7 @@ function rvFreeBox(img, root, host, both, arm, inPanel, mid) {
   }
   const cx = cover.left + cover.width / 2;
   const cy = mid ?? cover.top + cover.height / 2;
-  const drift = cover.height * 0.25;
+  const drift = cover.height * (cards ? 0.06 : 0.25); // above cards it gets smaller rather than moving far up
   for (let k = both ? RV_GROW_BOTH : RV_GROW; k * wide > 0.6; k -= 0.02) {
     const height = cover.height * k;
     const width = height * (wide + reach);
@@ -688,6 +699,9 @@ img[data-rv-cover] { opacity: 0 !important; }
 /* Full screen with only the record, the song and the album. Spotify's bars are hidden, not removed, and the picture takes their room. */
 [data-rv-hush], [data-rv-hush] * { visibility: hidden !important; pointer-events: none !important; }
 [data-rv-calm] { transition: none !important; }
+/* Going between the two by hand: they fade */
+[data-rv-hush] { opacity: 0 !important; }
+[data-rv-fade] :is([data-rv-hush], [data-rv-hush] *, [data-rv-back]) { transition: opacity .3s, visibility .3s !important; }
 [data-rv-still] { overflow: hidden !important; }
 /* No scrollbar either, whether it is Spotify's own or the browser's, and whichever part of the page it belongs to */
 [data-rv-bare] .os-scrollbar { visibility: hidden !important; }
@@ -1110,8 +1124,7 @@ function createRealVinylUI(engine) {
     lyricsOn = !(lyricsOn && bare);
     store.set("lyrics", lyricsOn ? "on" : "off");
     if (lyricsOn) peeking = false;
-    applyClean();
-    place(true);
+    change();
   }
   lyricsButton.addEventListener("click", toggleLyrics);
   document.addEventListener("keydown", (e) => {
@@ -1163,7 +1176,7 @@ function createRealVinylUI(engine) {
   function showBars() {
     if (!bare) return;
     for (const name of ["data-rv-bare", "data-rv-words"]) document.documentElement.removeAttribute(name);
-    for (const el of bare.hushed) el.removeAttribute("data-rv-hush");
+    for (const el of bare.hushed) el.removeAttribute("data-rv-hush"), el.toggleAttribute("data-rv-back", fading > 0);
     for (const el of bare.still) el.removeAttribute("data-rv-still");
     // Spotify slides its page to a new margin, which would show its search bar for a moment
     const { root } = bare;
@@ -1216,11 +1229,27 @@ function createRealVinylUI(engine) {
     const label = bare ? "Show Spotify's controls (Esc)" : "Hide Spotify's controls";
     if (bars.title !== label) bars.title = label, bars.setAttribute("aria-label", label);
   }
+  /* Shows or hides the bars. They fade, and the record goes to its new place and size from where it is on the screen, although
+   * the page around it changes its size at once. */
+  let fading = 0;
+  function change() {
+    const page = document.documentElement;
+    const from = mounted && !holding && overlay.getBoundingClientRect();
+    clearTimeout(fading);
+    fading = setTimeout(() => {
+      fading = 0;
+      page.removeAttribute("data-rv-fade");
+      for (const el of document.querySelectorAll("[data-rv-back]")) el.removeAttribute("data-rv-back");
+      if (mounted && !holding) place(true); // cards may have come up from below meanwhile
+    }, 400);
+    page.setAttribute("data-rv-fade", "");
+    applyClean();
+    place(true, from);
+    applyTint();
+  }
   function peek(on) {
     peeking = on;
-    applyClean();
-    place(true);
-    applyTint();
+    change();
   }
   bars.addEventListener("click", () => peek(!peeking));
   // The first Esc brings Spotify's bars back, the next one leaves full screen as always
@@ -1320,7 +1349,7 @@ function createRealVinylUI(engine) {
     };
     requestAnimationFrame(look);
   }
-  function place(smooth) {
+  function place(smooth, from) {
     if (!mounted || holding) return;
     const { img, host, root } = mounted;
     const a = img.getBoundingClientRect();
@@ -1340,6 +1369,14 @@ function createRealVinylUI(engine) {
     placedAt = coverAt();
     const side = box.side || 0; // room for the shadow; what is past it is cut off, or the panel would scroll sideways
     if (smooth === true) {
+      if (from?.width) {
+        overlay.classList.remove("rv-smooth");
+        const now = overlay.getBoundingClientRect();
+        const scale = overlay.offsetWidth / now.width;
+        overlay.style.left = `${parseFloat(overlay.style.left) + (from.left - now.left) * scale}px`;
+        overlay.style.top = `${parseFloat(overlay.style.top) + (from.top - now.top) * scale}px`;
+        overlay.offsetWidth;
+      }
       overlay.classList.add("rv-smooth");
       clearTimeout(smoothTimer);
       smoothTimer = setTimeout(() => overlay.classList.remove("rv-smooth"), 700);
@@ -1606,7 +1643,6 @@ function createRealVinylUI(engine) {
   let needsRecord = false;
   let artRead = null;
 
-  const paints = (style) => style.backgroundImage !== "none" || !/^(transparent|rgba\(.*, 0\))$/.test(style.backgroundColor);
   /* Everything about as large as the surface that Spotify paints a color or gradient on. */
   function washes(root) {
     // What is in view: a long page has its color only behind that
@@ -1620,7 +1656,7 @@ function createRealVinylUI(engine) {
       if (r.width < area.width * Math.max(0.7, share) || r.height < area.height * share) continue;
       for (const [part, name] of [["", "data-rv-clear"], ["::before", "data-rv-clear-before"], ["::after", "data-rv-clear-after"]]) {
         const style = getComputedStyle(el, part || null);
-        if ((!part || style.content !== "none") && paints(style)) found.push([el, name]);
+        if ((!part || style.content !== "none") && rvPainted(style)) found.push([el, name]);
       }
     }
     return found;
