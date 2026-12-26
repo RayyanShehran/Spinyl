@@ -668,6 +668,7 @@ img[data-rv-cover] { opacity: 0 !important; }
 
 /* Full screen with only the record, the song and the album. Spotify's bars are hidden, not removed, and the picture takes their room. */
 [data-rv-hush], [data-rv-hush] * { visibility: hidden !important; pointer-events: none !important; }
+[data-rv-still] { overflow: hidden !important; }
 [data-rv-stage] { position: fixed !important; margin: 0 !important; max-width: none !important; max-height: none !important; outline: none !important; z-index: 100 !important;
   left: var(--rv-left, 0) !important; top: var(--rv-top, 0) !important; right: auto !important; bottom: auto !important; width: 100vw !important; height: 100vh !important; transition: none !important; }
 .rv-title { position: absolute; z-index: 2; left: 32px; bottom: 28px; pointer-events: none; color: #fff; text-align: left; animation: rv-in .4s ease both; }
@@ -972,7 +973,7 @@ function createRealVinylUI(engine) {
   const title = document.createElement("div");
   title.className = "rv-title";
   title.append(document.createElement("b"), document.createElement("span"));
-  let bare = null; // { root, hushed }
+  let bare = null; // { root, hushed, still }
   const OURS = ".rv-bg, .rv-credit, .rv-title, .rv-overlay, .rv-menu, script, style, link";
   /* What Spotify shows along the top and the bottom, beside the cover's own part of the page. Lyrics are taller, so they stay. */
   function hushBars() {
@@ -980,17 +981,29 @@ function createRealVinylUI(engine) {
       if (el.matches(OURS) || bare.hushed.has(el)) return;
       const r = el.getBoundingClientRect();
       const low = r.height < innerHeight * 0.3;
-      if (r.width && r.height && low && r.bottom > 0 && r.top < innerHeight && (r.bottom <= innerHeight * 0.2 || r.top >= innerHeight * 0.78)) {
+      if (/lyric/i.test(`${el.dataset.testid} ${el.getAttribute("class")}`)) return;
+      // The page goes on below the cover, with music videos for example. That can be of any height, and out of view until the picture grows.
+      const below = r.top >= innerHeight * 0.78 && (r.top < innerHeight || mounted.root.contains(el));
+      const bar = low && r.bottom > 0 && r.bottom <= innerHeight * 0.2;
+      if (r.width && r.height && (below || bar || el.matches(".os-scrollbar"))) {
         bare.hushed.add(el);
         el.setAttribute("data-rv-hush", "");
       } else if (depth && (!low || !r.width || !r.height) && !/auto|scroll/.test(getComputedStyle(el).overflowY)) for (const c of el.children) hush(c, depth - 1);
     };
     for (let el = mounted.host; el.parentElement && el.parentElement !== document.body; el = el.parentElement)
       for (const other of el.parentElement.children) if (other !== el) hush(other, 5);
+    // Nothing is left to scroll to
+    for (let el = mounted.host; el !== mounted.root.parentElement; el = el.parentElement)
+      if (!bare.still.has(el) && el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY)) {
+        bare.still.add(el);
+        el.scrollTop = 0;
+        el.setAttribute("data-rv-still", "");
+      }
   }
   function showBars() {
     if (!bare) return;
     for (const el of bare.hushed) el.removeAttribute("data-rv-hush");
+    for (const el of bare.still) el.removeAttribute("data-rv-still");
     bare.root.removeAttribute("data-rv-stage");
     for (const name of ["--rv-left", "--rv-top"]) bare.root.style.removeProperty(name);
     title.remove();
@@ -1007,14 +1020,15 @@ function createRealVinylUI(engine) {
       const { root } = mounted;
       if (bare?.root !== root) {
         showBars();
-        bare = { root, hushed: new Set() };
+        bare = { root, hushed: new Set(), still: new Set() };
         hushBars(); // where they are now, before the picture grows over them
         root.setAttribute("data-rv-stage", "");
         // From the corner of the window, also where a parent moves what is fixed
         const r = root.getBoundingClientRect();
         root.style.setProperty("--rv-left", `${-r.left}px`);
         root.style.setProperty("--rv-top", `${-r.top}px`);
-      } else hushBars();
+      }
+      hushBars();
       if (title.parentElement !== root) root.append(title);
       const item = Spicetify.Player.data?.item || Spicetify.Player.data?.track;
       const [name, album] = [item?.metadata?.title || item?.name || "", item?.metadata?.album_title || item?.album?.name || ""];
