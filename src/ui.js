@@ -1349,6 +1349,8 @@ function createRealVinylUI(engine) {
       Spicetify.showNotification?.("Copy a picture that shows the whole record, then come back and press Ctrl+V.");
     }, { disabled: !state.find });
     if (state.source === "own") item("Remove my photo", () => engine.removeOwnPhoto());
+    if (state.source === "made" && state.real) item(state.black ? "Show the real black record" : "Show the real record", () => engine.showReal());
+    if (["discogs", "archive"].includes(state.source)) item("Show a made-up record", () => engine.showDesign());
     item(state.source === "made" && !state.real ? "Try another design" : "Try another photo", () => engine.tryAnotherPhoto(), { disabled: !state.canTryAnother });
     line();
     item("Vinyl crackle", (on) => engine.setCrackle(on), { checked: !!state.crackle });
