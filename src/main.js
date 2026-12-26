@@ -547,13 +547,15 @@
     const settleSoon = o => { if (!first && !hurry && kind(o) === 0 && !o.off && o.px >= SHARP) hurry = setTimeout(() => { if (!first && alive()) { first = results.flat().filter(Boolean).sort(order)[0]; onFirst([first]); } }, 1000); };
     const check = async i => {
       const special = isColored(hits[i]) ? flair(textOf(hits[i])) : -1, larger = () => first && size(first) < 3 && special >= first.flair;
-      if (first && !larger()) return;
+      // Other pressings in color to switch to in the menu. The one that is shown stays.
+      const few = () => i < colored.length && results.filter(r => r?.some(o => kind(o) === 0 && o.px >= SHARP)).length < CHOICES;
+      if (first && !larger() && !few()) return;
       if (i >= colored.length + 4 && results.some(r => r?.some(o => !o.drawn))) { results[i] = []; if (!first && (first = best()) && alive()) onFirst([first]); return; } // the rest is only for albums without any
-      const photos = await photosOf(hits[i].id, i, () => alive() && (!first || i <= first.rank || larger()), undefined, song.log); for (const o of photos) { o.flair = special; o.far = taste(textOf(hits[i]), cover) % 10; } results[i] = photos.sort(order);
+      const photos = await photosOf(hits[i].id, i, () => alive() && (!first || i <= first.rank || larger() || few()), undefined, song.log); for (const o of photos) { o.flair = special; o.far = taste(textOf(hits[i]), cover) % 10; } results[i] = photos.sort(order);
       if (!first && (first = best()) && alive()) onFirst([first]);
       if (photos[0]) settleSoon(photos[0]);
     };
-    // Four releases at a time. Once a record is found, only those that may have a larger photo of one as special
+    // Four releases at a time. Once a record is found, only those that may have a larger photo of one as special, and a few to choose from
     await Promise.all([1, 2, 3, 4].map(async () => { while (alive() && next < hits.length) await check(next++); }));
     clearTimeout(hurry);
     if (!alive()) return null;
@@ -601,13 +603,17 @@
   // Asks both at once. Discogs goes first, because it knows the popular pressings. The archive steps in when
   // Discogs has no sharp photo in color, or nothing at all.
   const PATIENCE = 5000;
+  const CHOICES = 6; // so many pressings to choose from
   async function search(song, alive, onFirst) {
     // Six hours later the photo has to be fetched again, but not looked for again: an album keeps its photo. One picked by hand comes first.
     const mine = await load("mine2:" + song.id), pick = Array.isArray(mine) ? mine : ls.get("token") && await load("pick10:" + song.id);
-    if (pick?.[0] === "archive") { try { const o = await inspect(await download(pick[1]), 0, alive, pick[2]); if (o) { const again = [await archived(o, 0, ...pick.slice(1))]; onFirst(again); return again; } } catch {} }
+    // It is shown at once. The other records are looked for after that, for "Try another photo".
+    const withOthers = async again => { onFirst(again); const others = await searchBoth(song, alive, () => {}).catch(() => []);
+      return others && [...again, ...others.filter(o => o.from[0] !== pick[0] || o.from[1] !== pick[1])].slice(0, 8); };
+    if (pick?.[0] === "archive") { try { const o = await inspect(await download(pick[1]), 0, alive, pick[2]); if (o) return withOthers([await archived(o, 0, ...pick.slice(1))]); } catch {} }
     else if (pick && ls.get("token")) {
       const again = await photosOf(pick[0], 0, alive, pick[1], song.log).catch(() => []);
-      if (again.length) { onFirst(again); const others = await photosOf(pick[0], 0, alive, undefined, song.log).catch(() => []); return [...again, ...others.filter(o => o.from[1] !== pick[1])]; }
+      if (again.length) return withOthers(again);
     }
     const list = await searchBoth(song, alive, onFirst), top = list?.[0];
     if (top && ls.get("token") && (size(top) === 4 || !unanswered.has(song.id)) && kind(top) === 0 && !top.off && top.px >= SHARP) save("pick10:" + song.id, top.from);
@@ -636,7 +642,7 @@
   const searches = new Map();
   // Nothing was found, but not everything answered: that is no reason to remember that there is no photo
   const doubtful = s => unanswered.has(s.id) || unsure.has(s.id);
-  const keptAs = id => (ls.get("token") ? "dg13:" : "ca13:") + id;
+  const keptAs = id => (ls.get("token") ? "dg14:" : "ca14:") + id;
   function lookUp(s) {
     let q = searches.get(s.id); if (q) return q;
     s.log = newLog(); q = { stop: false, log: s.log }; searches.set(s.id, q);
