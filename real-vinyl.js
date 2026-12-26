@@ -1664,7 +1664,7 @@ img[data-rv-cover] { opacity: 0 !important; }
 .rv-more { position: absolute; left: var(--rv-side, 0); top: 0; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%;
   display: grid; place-items: center; background: rgb(0 0 0 / .55); color: #fff; cursor: pointer;
   pointer-events: auto; opacity: 0; transition: opacity .15s; }
-[data-rv-host]:hover .rv-overlay:not(.rv-idle) .rv-more, .rv-more:focus-visible, .rv-more[aria-expanded="true"] { opacity: 1; }
+[data-rv-host]:hover .rv-overlay:not(.rv-idle) .rv-more, .rv-overlay.rv-near:not(.rv-idle) .rv-more, .rv-more:focus-visible, .rv-more[aria-expanded="true"] { opacity: 1; }
 .rv-more:hover { background: rgb(0 0 0 / .8); }
 .rv-full:has(> .rv-held) { overflow: visible; } /* the arm can be pushed further out than the record's layer */
 .rv-full { --rv-edge: -200px; }
@@ -1674,7 +1674,11 @@ img[data-rv-cover] { opacity: 0 !important; }
 
 /* Full screen with only the record, the song and the album. Spotify's bars are hidden, not removed, and the picture takes their room. */
 [data-rv-hush], [data-rv-hush] * { visibility: hidden !important; pointer-events: none !important; }
+[data-rv-calm] { transition: none !important; }
 [data-rv-still] { overflow: hidden !important; }
+/* No scrollbar either, whether it is Spotify's own or the browser's, and whichever part of the page it belongs to */
+[data-rv-bare] .os-scrollbar { visibility: hidden !important; }
+[data-rv-bare] :not(.rv-menu, .rv-menu *)::-webkit-scrollbar { display: none !important; }
 [data-rv-stage] { position: fixed !important; margin: 0 !important; max-width: none !important; max-height: none !important; outline: none !important; z-index: 100 !important;
   left: var(--rv-left, 0) !important; top: var(--rv-top, 0) !important; right: auto !important; bottom: auto !important; width: 100vw !important; height: 100vh !important; transition: none !important; }
 .rv-title { position: absolute; z-index: 2; left: 32px; bottom: 28px; pointer-events: none; color: #fff; text-align: left; animation: rv-in .4s ease both; }
@@ -1732,7 +1736,8 @@ img[data-rv-cover] { opacity: 0 !important; }
 .rv-bg { position: absolute; inset: 0; z-index: -1; overflow: hidden; border-radius: inherit; pointer-events: none; container-type: size; background: #0c0c0c; }
 [data-rv-tint="panel"] > .rv-bg { filter: brightness(.68); } /* small grey text here */
 .rv-bg::after { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent 55%, rgb(0 0 0 / .35)); }
-.rv-bg div { position: absolute; inset: 0; animation: rv-in 1.2s ease both; }
+.rv-bg div { position: absolute; inset: 0; }
+.rv-bg .rv-new { animation: rv-in 1.2s ease both; } /* over the last one, and not again when the view changes */
 .rv-bg canvas { position: absolute; left: 50%; top: 50%; width: 150cqmax; height: 150cqmax; margin: -75cqmax 0 0 -75cqmax; animation: rv-drift 38s ease-in-out infinite alternate; }
 .rv-bg canvas + canvas { opacity: .22; animation-duration: 53s; animation-direction: alternate-reverse; }
 .rv-bg:not(.rv-playing) canvas { animation-play-state: paused; }
@@ -2008,16 +2013,25 @@ function createRealVinylUI(engine) {
   }
   function showBars() {
     if (!bare) return;
+    document.documentElement.removeAttribute("data-rv-bare");
     for (const el of bare.hushed) el.removeAttribute("data-rv-hush");
     for (const el of bare.still) el.removeAttribute("data-rv-still");
-    bare.root.removeAttribute("data-rv-stage");
+    // Spotify slides its page to a new margin, which would show its search bar for a moment
+    const { root } = bare;
+    root.setAttribute("data-rv-calm", "");
+    root.removeAttribute("data-rv-stage");
+    setTimeout(() => root.removeAttribute("data-rv-calm"), 100);
     for (const name of ["--rv-left", "--rv-top"]) bare.root.style.removeProperty(name);
     title.remove();
     bare = null;
   }
+  // Lyrics take the cover away too, so what counts is whether full screen is still open
+  const forgetPeek = () => {
+    if (peeking && !holding && !RV_SURFACES[0].find()) peeking = false;
+  };
   function applyClean() {
     const full = mounted?.surface === "fullscreen";
-    if (!full && !holding) peeking = false;
+    if (!full) forgetPeek();
     if (holding) return;
     overlay.classList.toggle("rv-full", full);
     bars.classList.toggle("rv-can", full && cleanOn);
@@ -2029,6 +2043,7 @@ function createRealVinylUI(engine) {
         bare = { root, hushed: new Set(), still: new Set() };
         hushBars(); // where they are now, before the picture grows over them
         root.setAttribute("data-rv-stage", "");
+        document.documentElement.setAttribute("data-rv-bare", "");
         // From the corner of the window, also where a parent moves what is fixed
         const r = root.getBoundingClientRect();
         root.style.setProperty("--rv-left", `${-r.left}px`);
@@ -2080,7 +2095,16 @@ function createRealVinylUI(engine) {
 
   // Spotify's full screen clears its controls when the mouse rests, so the button goes too.
   let idleTimer = 0;
-  document.addEventListener("mousemove", () => {
+  // The buttons show as soon as the mouse comes close, and stay on its way there from the record, across the empty corner
+  const nearButtons = (e) => {
+    if (!mounted || holding) return false;
+    const r = more.getBoundingClientRect();
+    const tall = (bars.classList.contains("rv-can") ? bars.getBoundingClientRect().bottom : r.bottom) - r.top;
+    const reach = Math.min(160, Math.max(40, overlay.offsetHeight * 0.2));
+    return Math.hypot(Math.max(r.left - e.clientX, 0, e.clientX - r.right), Math.max(r.top - e.clientY, 0, e.clientY - r.top - tall)) < reach;
+  };
+  document.addEventListener("mousemove", (e) => {
+    overlay.classList.toggle("rv-near", nearButtons(e));
     overlay.classList.remove("rv-idle");
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => overlay.classList.add("rv-idle"), 2500);
@@ -2175,18 +2199,20 @@ function createRealVinylUI(engine) {
     overlay.style.setProperty("--rv-s", `${box.height * k}px`);
     overlay.style.setProperty("--rv-side", `${side * k}px`);
     overlay.style.setProperty("--rv-x", `${(side + (both && shown ? box.height * RV_BOTH_SHIFT : 0)) * k}px`);
-    placeCredit(box, k);
+    placeCredit(box, k, known?.credit);
+    if (!moving && spots.has(key)) spots.get(key).credit = [credit.style.left, credit.style.top];
     if (shown) engine.fit(box.height * k);
     const art = img.currentSrc || img.src;
     if (sleeve.src !== art) sleeve.src = art;
     record.setAttribute("aria-label", both ? "Show only the record" : "Show the record with its album cover");
   }
   // In the panel the line scrolls with the record. In full screen it is on the screen itself, as the record's layer ends beside it.
-  function placeCredit(box, k) {
+  function placeCredit(box, k, before) {
     const inPanel = mounted.surface === "panel";
     const parent = inPanel ? overlay : mounted.root;
     if (credit.parentElement !== parent) parent.append(credit);
     if (credit.style.display === "none") return;
+    if (before) return void ([credit.style.left, credit.style.top] = before);
     const size = credit.getBoundingClientRect();
     const spot = (box.others && rvCreditSpot(box, mounted.root, size.width, size.height, inPanel)) || { left: box.right - size.width, top: box.bottom + 4 };
     const from = (credit.offsetParent || parent).getBoundingClientRect();
@@ -2367,8 +2393,9 @@ function createRealVinylUI(engine) {
   let elsewhereTimer = 0;
   const concerns = (list) => {
     let other = false;
+    const full = RV_SURFACES[0].find();
     for (const { target } of list) {
-      if (mounted?.root.contains(target)) return true;
+      if (mounted?.root.contains(target) || full?.contains(target)) return true;
       other ||= !target.closest?.(ELSEWHERE);
     }
     if (!other) return false;
@@ -2424,6 +2451,7 @@ function createRealVinylUI(engine) {
   }
   // Spotify may paint its color after the song changed, without anything a watcher sees
   setInterval(() => {
+    forgetPeek();
     if (!mounted || holding || document.hidden) return;
     if (undoTint) clearWashes();
     if (bare) hushBars();
@@ -2484,6 +2512,7 @@ function createRealVinylUI(engine) {
         ctx.setTransform(-1, 0, 0, 1, second.width, 0);
         ctx.drawImage(made.canvas, 0, 0);
         const layer = document.createElement("div");
+        if (old.length) layer.className = "rv-new", setTimeout(() => (layer.className = ""), 1300);
         layer.append(made.canvas, second);
         backdrop.append(layer);
         document.documentElement.style.setProperty("--rv-head", made.average);
