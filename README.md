@@ -73,18 +73,25 @@ Hover over the record and open the **…** menu, or press **Alt+V** anywhere in 
 | Use my own photo | Uses a picture from your computer for this album. You can also drop a picture on the record |
 | Find a photo | Opens an image search in your browser. Copy a picture that shows the whole record, go back to Spotify and press Ctrl+V |
 | Remove my photo | Goes back to the photo that was found (only shown when you use your own) |
-| Try another photo | Shows the next photo that was found, or the next design for a makeshift record, and remembers it for this album |
+| Try another photo | Shows the next real photo that was found, and remembers it for this album |
+| Change the design | For a makeshift record: nine styles (marbled, splatter, picture disc, half and half, color in color, galaxy, smoke, glitter, zoetrope) and the cover's colors to choose from. Remembered for this album |
 | Vinyl crackle | Adds a quiet crackle |
 | Tonearm | Silver, graphite or off |
 | Album color background | Colors the background from the album cover |
 | Discogs token | Adds or changes your token |
+| Show the real black record | Appears when a makeshift record is shown although a real one was found. **Show a made-up record** goes back. Your choice is remembered for this album |
+| Check my albums | Looks up 30 of your albums in the background, which takes several minutes. Afterwards **Copy album check** copies what was found and why photos were refused, and **Copy its photos** copies a picture of the photos of albums without a colored record. Needs a Discogs token, which isn't in either |
 | Copy problem report | Copies details that help to find out what went wrong. Your token isn't in it |
 
 ### Which record it shows
 
-Records in the cover's colors come first. Among those, picture discs come before splatter and mixed colors, then marbled, then plain colors. Records in other colors come next, and black comes last.
+Records in the cover's colors come first. Among those, picture discs come before splatter and mixed colors, then marbled, then plain colors. Records in other colors come next, then black ones with a label in color.
 
-If no photo of the real record can be found, you get a **makeshift record**: a marbled, splatter or picture disc design made from the album cover. The same happens when the cover is one strong color and all the real records found have other colors. The … menu says when a record is made up, and **Try another photo** still shows the real ones.
+When the sleeve shows through a clear record, that part is filled in from the rest of the same photo.
+
+Many black records are only photographed as close-ups of their paper label. Then the real label is shown on drawn black vinyl, and the … menu says so. A photo of the whole record always comes first.
+
+If no photo of the real record can be found, you get a **makeshift record**: a marbled, splatter or picture disc design made from the album cover. The same happens when all the real records found are plain black with a black, white or grey label, when they are picture discs with another picture than the cover's, or when the cover is one strong color and they all have other colors. The … menu says when a record is made up, and **Show the real record** switches to the real one.
 
 ## Update
 
@@ -138,6 +145,7 @@ For anything else, choose **Copy problem report** in the menu and add it to a [n
 
 - `src/main.js`: finding the record, cutting it out, spinning, crackle
 - `src/makeshift.js`: designing a record from the cover
+- `src/check.js`: "Check my albums"
 - `src/ui.js`: swapping the cover, tonearm, background colors, menu
 - `src/tonearm/`: the 3D model that the tonearm images are rendered from
 
