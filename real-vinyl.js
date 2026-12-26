@@ -524,14 +524,21 @@
   // "Radiohead - Kid A = キッドA" -> the names after the artist
   const titles = t => clean((t || "").slice((t || "").indexOf(" - ") + 1).replace(/^- /, "")).split(/ [=/] /).map(plain);
   const sameAlbum = (title, album) => (title.match(OTHERS) || []).every(w => album.includes(w));
+  // "Hotel & Casino" is "Hotel + Casino" elsewhere, and "Hotel and Casino" in a third place. Searches take the sign as written,
+  // so Discogs is asked without it, and MusicBrainz for all three.
+  const JOINT = /\s*[&+]\s*|\s+and\s+/gi;
+  const unjoined = t => t.replace(JOINT, " ").trim() || t;
+  const spellings = t => [...new Set([t, ...(unjoined(t) === t ? [] : [" & ", " + ", " and "].map(j => t.replace(JOINT, j).trim()))])];
   // Calls onFirst as soon as the best record is known. The rest is for "Try another photo".
   async function searchDiscogs(song, alive, art, onFirst) {
     const album = clean(song.album);
-    const found = await discogs("/database/search", { type: "release", format: "Vinyl", artist: song.artist, release_title: album, per_page: 100 });
+    const ask = (names, page) => discogs("/database/search", { type: "release", format: "Vinyl", ...names, per_page: 100, ...(page && { page }) });
+    let names = { artist: unjoined(song.artist), release_title: unjoined(album) }, found = await ask(names);
+    if (!found.results?.length && (names.artist !== song.artist || names.release_title !== album)) found = await ask(names = { artist: song.artist, release_title: album });
     song.log.count("pressings", found.pagination?.items || 0); song.log.step("search"); const cover = song.log.cover = await art, want = plain(album), who = plain(song.artist);
     // Albums with very many pressings have them on more pages. The special ones are often far back.
     const pages = Math.min(4, Math.ceil((found.pagination?.items || 0) / 100));
-    const more = (await Promise.all(Array.from({ length: Math.max(0, pages - 1) }, (_, i) => discogs("/database/search", { type: "release", format: "Vinyl", artist: song.artist, release_title: album, per_page: 100, page: i + 2 }).catch(() => null)))).flatMap(p => p?.results || []);
+    const more = (await Promise.all(Array.from({ length: Math.max(0, pages - 1) }, (_, i) => ask(names, i + 2).catch(() => null)))).flatMap(p => p?.results || []);
     const seen = new Set(), named = [...(found.results || []), ...more].filter(r => !seen.has(r.id) && seen.add(r.id)).filter(r => { const t = plain(r.title || ""); return t.includes(want) && t.includes(who) && sameAlbum(t, want + " " + who); });
     // The album itself, then its other editions. A longer title can be another album, so that is only for when there is nothing else.
     const itself = r => titles(r.title).includes(want), edition = r => titles(r.title).some(t => t.startsWith(want + " ") && EDITION.test(t.slice(want.length + 1)));
@@ -578,7 +585,7 @@
   const archived = async (o, rank, file, picture) => ({ url: await asText(o.image), score: o.score + o.clear, px: o.px, dark: o.dark, label: o.label, drawn: o.drawn, off: o.off, wrong: o.wrong, rank, archive: true, from: ["archive", file, picture] });
   const unanswered = new Set(); // albums it was too busy for: look again next time instead of settling on a smaller photo
   async function searchArchive(song, alive, art, onPhoto) {
-    const quote = t => `"${t.replace(/[\\"]/g, "\\$&")}"`, album = clean(song.album);
+    const quote = t => `(${spellings(t).map(n => `"${n.replace(/[\\"]/g, "\\$&")}"`).join(" OR ")})`, album = clean(song.album);
     const query = new URLSearchParams({ query: `release:${quote(album)} AND artist:${quote(song.artist)} AND format:*Vinyl`, fmt: "json", limit: 50 });
     let found = null;
     // One request a second at most, and it answers 503 when it is busy
@@ -672,13 +679,14 @@
       const is = o => o.from + "" === mine + ""; if (!list.some(is)) { const old = (await recall(id))?.list.find(is); if (old) list = [...list, old]; }
       const n = list.findIndex(is); if (n >= 0) pick = n;
     }
-    return save(keptAs(id), { ...k, pick, list: list.map(({ press, loading, failed, ...o }) => { if (age(o) >= SIX_HOURS) delete o.url; return o; }) });
+    return save(keptAs(id), { ...k, pick, by: 2, list: list.map(({ press, loading, failed, ...o }) => { if (age(o) >= SIX_HOURS) delete o.url; return o; }) });
   }
   async function recall(id) {
     const k = await load(keptAs(id)); if (!k) return null;
     for (const o of k.list) { if (o.archive) continue; o.at ||= k.at; if (age(o) >= SIX_HOURS || !o.url) expire(o); }
     // Now and then it is worth looking for new pressings and photos
-    k.old = Date.now() - k.at > (k.part ? SIX_HOURS : k.list.length ? 30 * DAY : 3 * DAY); return k;
+    // and right away where nothing was found before "&", "+" and "and" counted as the same
+    k.old = (!k.list.length && !k.by) || Date.now() - k.at > (k.part ? SIX_HOURS : k.list.length ? 30 * DAY : 3 * DAY); return k;
   }
   // Really asks for the photo again. One that is on screen stays there meanwhile.
   const renewing = new Map(); // one photo at a time is asked for once, whoever wants it
@@ -1769,6 +1777,14 @@ img[data-rv-cover] { opacity: 0 !important; }
 [data-rv-frame]::before, [data-rv-frame]::after { display: none !important; }
 [data-rv-flat] { background: none !important; box-shadow: none !important; border-color: transparent !important; outline: none !important; }
 [data-rv-flat]::before, [data-rv-flat]::after { display: none !important; }
+/* With the bars hidden all that is left of Spotify there is its cover. Rules for the whole page, as each song brings a new cover,
+ * and its shadow would show until that was found. */
+[data-rv-dressed] [data-rv-stage] :not(.rv-bg, .rv-credit, .rv-title, .rv-lyrics, .rv-overlay, .rv-menu, .rv-bg *, .rv-credit *, .rv-title *, .rv-lyrics *, .rv-overlay *, .rv-menu *),
+[data-rv-dressed] [data-rv-stage] :not(.rv-bg, .rv-credit, .rv-title, .rv-lyrics, .rv-overlay, .rv-menu, .rv-bg *, .rv-credit *, .rv-title *, .rv-lyrics *, .rv-overlay *, .rv-menu *)::before, [data-rv-dressed] [data-rv-stage] :not(.rv-bg, .rv-credit, .rv-title, .rv-lyrics, .rv-overlay, .rv-menu, .rv-bg *, .rv-credit *, .rv-title *, .rv-lyrics *, .rv-overlay *, .rv-menu *)::after { box-shadow: none !important; }
+[data-rv-words] [data-rv-stage][data-rv-tint] :not(.rv-bg, .rv-credit, .rv-title, .rv-lyrics, .rv-overlay, .rv-menu, .rv-bg *, .rv-credit *, .rv-title *, .rv-lyrics *, .rv-overlay *, .rv-menu *),
+[data-rv-words] [data-rv-stage][data-rv-tint] :not(.rv-bg, .rv-credit, .rv-title, .rv-lyrics, .rv-overlay, .rv-menu, .rv-bg *, .rv-credit *, .rv-title *, .rv-lyrics *, .rv-overlay *, .rv-menu *)::before, [data-rv-words] [data-rv-stage][data-rv-tint] :not(.rv-bg, .rv-credit, .rv-title, .rv-lyrics, .rv-overlay, .rv-menu, .rv-bg *, .rv-credit *, .rv-title *, .rv-lyrics *, .rv-overlay *, .rv-menu *)::after {
+  background: none !important; border-color: transparent !important; outline: none !important; filter: none !important; backdrop-filter: none !important; }
+[data-rv-words] [data-rv-stage] img:not(.rv-bg, .rv-credit, .rv-title, .rv-lyrics, .rv-overlay, .rv-menu, .rv-bg *, .rv-credit *, .rv-title *, .rv-lyrics *, .rv-overlay *, .rv-menu *) { opacity: 0 !important; }
 
 /* --rv-s is the record's width, --rv-x how far it is moved out of the sleeve */
 .rv-overlay { position: absolute; z-index: 1; pointer-events: none; overflow-x: clip; overflow-y: visible; }
@@ -2211,7 +2227,9 @@ function createRealVinylUI(engine) {
     } else words.box.remove();
     if (on !== words.shown) {
       words.shown = on;
+      document.documentElement.toggleAttribute("data-rv-words", on);
       place(true);
+      applyTint(); // what the rules for the lyrics kept clear
     }
   }
   // The line that is sung, in the middle. After scrolling by hand it waits a moment.
@@ -2294,7 +2312,7 @@ function createRealVinylUI(engine) {
   }
   function showBars() {
     if (!bare) return;
-    document.documentElement.removeAttribute("data-rv-bare");
+    for (const name of ["data-rv-bare", "data-rv-words"]) document.documentElement.removeAttribute(name);
     for (const el of bare.hushed) el.removeAttribute("data-rv-hush");
     for (const el of bare.still) el.removeAttribute("data-rv-still");
     // Spotify slides its page to a new margin, which would show its search bar for a moment
@@ -2352,6 +2370,7 @@ function createRealVinylUI(engine) {
     peeking = on;
     applyClean();
     place(true);
+    applyTint();
   }
   bars.addEventListener("click", () => peek(!peeking));
   // The first Esc brings Spotify's bars back, the next one leaves full screen as always
@@ -2534,6 +2553,7 @@ function createRealVinylUI(engine) {
   // Only a real record hides the cover. Without one the overlay holds just the options button.
   function dress(on) {
     if (!mounted) return;
+    document.documentElement.toggleAttribute("data-rv-dressed", on);
     for (const img of [mounted.img, ...(holding?.veiled || [])]) img.toggleAttribute("data-rv-cover", on);
     for (const f of mounted.frames) f.toggleAttribute("data-rv-frame", on);
     if (!on) for (const el of document.querySelectorAll("[data-rv-flat]")) el.removeAttribute("data-rv-flat");
@@ -2596,7 +2616,7 @@ function createRealVinylUI(engine) {
     if (mounted && !holding && overlay.isConnected && mounted.img.isConnected && mounted.img.offsetWidth) lastBox = overlay.getBoundingClientRect();
   };
   function holdStill(ms, atLeast = 0) {
-    if (!mounted || engine.getState().source === "none" || !isOpen()) return;
+    if (!mounted || (engine.getState().source === "none" && !words.shown) || !isOpen()) return;
     const now = performance.now();
     if (holding) {
       holding.until = Math.max(holding.until, now + ms);
@@ -2631,15 +2651,22 @@ function createRealVinylUI(engine) {
   const veil = (img) => {
     if (!holding.veiled.has(img)) holding.veiled.add(img), img.setAttribute("data-rv-cover", "");
   };
+  /* The cover the record belongs on. Between two songs full screen has none for a moment, while the panel behind it has: that
+   * one is not meant as long as full screen is open. */
+  function coverNow() {
+    const track = rvCurrentTrack();
+    const found = track && rvFindCover(track);
+    const behind = found && mounted?.surface === "fullscreen" && found.root !== mounted.root && isOpen() && mounted.root.checkVisibility();
+    return { found, meant: behind ? null : found };
+  }
   /* Moves the record onto the new cover once that has stopped sliding and fading. */
   function watchChange() {
     const h = holding;
     if (!h || !mounted) return;
     const now = performance.now();
-    const track = rvCurrentTrack();
-    const found = track && rvFindCover(track);
+    const { found: any, meant: found } = coverNow();
     if (now > h.until || !isOpen() || (!found && otherView())) {
-      unmount(found);
+      unmount(any);
       return sync();
     }
     if (!overlay.isConnected) mounted.root.append(overlay);
@@ -2661,10 +2688,9 @@ function createRealVinylUI(engine) {
 
   function sync() {
     if (!vinylOn || holding) return;
-    const track = rvCurrentTrack();
-    const found = track && rvFindCover(track);
+    const { found, meant } = coverNow();
     const same = found && mounted && found.img === mounted.img && overlay.parentElement === mounted.host && mounted.img.parentElement === mounted.host;
-    if (mounted && !same && (!found || found.root === mounted.root) && (found || !otherView())) {
+    if (mounted && !same && (!meant || meant.root === mounted.root) && (meant || !otherView())) {
       holdStill(400);
       if (holding) return;
     }
@@ -2717,9 +2743,8 @@ function createRealVinylUI(engine) {
   };
   const watcher = new MutationObserver((list) => {
     if (list.some((m) => !overlay.contains(m.target) && !menu?.contains(m.target) && !backdrop.contains(m.target) && !title.contains(m.target) && !setup?.contains(m.target)) && (holding || concerns(list))) {
-      const track = holding && rvCurrentTrack();
-      const found = track && rvFindCover(track);
-      if (found && engine.getState().source !== "none") veil(found.img); // at once, so the cover never shows
+      const found = holding && coverNow().meant;
+      if (found && (engine.getState().source !== "none" || words.shown)) veil(found.img); // at once, so the cover never shows
       queueSync();
     }
   });

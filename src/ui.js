@@ -627,6 +627,14 @@ img[data-rv-cover] { opacity: 0 !important; }
 [data-rv-frame]::before, [data-rv-frame]::after { display: none !important; }
 [data-rv-flat] { background: none !important; box-shadow: none !important; border-color: transparent !important; outline: none !important; }
 [data-rv-flat]::before, [data-rv-flat]::after { display: none !important; }
+/* With the bars hidden all that is left of Spotify there is its cover. Rules for the whole page, as each song brings a new cover,
+ * and its shadow would show until that was found. */
+[data-rv-dressed] [data-rv-stage] :not(.rv-bg, .rv-credit, .rv-title, .rv-lyrics, .rv-overlay, .rv-menu, .rv-bg *, .rv-credit *, .rv-title *, .rv-lyrics *, .rv-overlay *, .rv-menu *),
+[data-rv-dressed] [data-rv-stage] :not(.rv-bg, .rv-credit, .rv-title, .rv-lyrics, .rv-overlay, .rv-menu, .rv-bg *, .rv-credit *, .rv-title *, .rv-lyrics *, .rv-overlay *, .rv-menu *)::before, [data-rv-dressed] [data-rv-stage] :not(.rv-bg, .rv-credit, .rv-title, .rv-lyrics, .rv-overlay, .rv-menu, .rv-bg *, .rv-credit *, .rv-title *, .rv-lyrics *, .rv-overlay *, .rv-menu *)::after { box-shadow: none !important; }
+[data-rv-words] [data-rv-stage][data-rv-tint] :not(.rv-bg, .rv-credit, .rv-title, .rv-lyrics, .rv-overlay, .rv-menu, .rv-bg *, .rv-credit *, .rv-title *, .rv-lyrics *, .rv-overlay *, .rv-menu *),
+[data-rv-words] [data-rv-stage][data-rv-tint] :not(.rv-bg, .rv-credit, .rv-title, .rv-lyrics, .rv-overlay, .rv-menu, .rv-bg *, .rv-credit *, .rv-title *, .rv-lyrics *, .rv-overlay *, .rv-menu *)::before, [data-rv-words] [data-rv-stage][data-rv-tint] :not(.rv-bg, .rv-credit, .rv-title, .rv-lyrics, .rv-overlay, .rv-menu, .rv-bg *, .rv-credit *, .rv-title *, .rv-lyrics *, .rv-overlay *, .rv-menu *)::after {
+  background: none !important; border-color: transparent !important; outline: none !important; filter: none !important; backdrop-filter: none !important; }
+[data-rv-words] [data-rv-stage] img:not(.rv-bg, .rv-credit, .rv-title, .rv-lyrics, .rv-overlay, .rv-menu, .rv-bg *, .rv-credit *, .rv-title *, .rv-lyrics *, .rv-overlay *, .rv-menu *) { opacity: 0 !important; }
 
 /* --rv-s is the record's width, --rv-x how far it is moved out of the sleeve */
 .rv-overlay { position: absolute; z-index: 1; pointer-events: none; overflow-x: clip; overflow-y: visible; }
@@ -1069,7 +1077,9 @@ function createRealVinylUI(engine) {
     } else words.box.remove();
     if (on !== words.shown) {
       words.shown = on;
+      document.documentElement.toggleAttribute("data-rv-words", on);
       place(true);
+      applyTint(); // what the rules for the lyrics kept clear
     }
   }
   // The line that is sung, in the middle. After scrolling by hand it waits a moment.
@@ -1152,7 +1162,7 @@ function createRealVinylUI(engine) {
   }
   function showBars() {
     if (!bare) return;
-    document.documentElement.removeAttribute("data-rv-bare");
+    for (const name of ["data-rv-bare", "data-rv-words"]) document.documentElement.removeAttribute(name);
     for (const el of bare.hushed) el.removeAttribute("data-rv-hush");
     for (const el of bare.still) el.removeAttribute("data-rv-still");
     // Spotify slides its page to a new margin, which would show its search bar for a moment
@@ -1210,6 +1220,7 @@ function createRealVinylUI(engine) {
     peeking = on;
     applyClean();
     place(true);
+    applyTint();
   }
   bars.addEventListener("click", () => peek(!peeking));
   // The first Esc brings Spotify's bars back, the next one leaves full screen as always
@@ -1392,6 +1403,7 @@ function createRealVinylUI(engine) {
   // Only a real record hides the cover. Without one the overlay holds just the options button.
   function dress(on) {
     if (!mounted) return;
+    document.documentElement.toggleAttribute("data-rv-dressed", on);
     for (const img of [mounted.img, ...(holding?.veiled || [])]) img.toggleAttribute("data-rv-cover", on);
     for (const f of mounted.frames) f.toggleAttribute("data-rv-frame", on);
     if (!on) for (const el of document.querySelectorAll("[data-rv-flat]")) el.removeAttribute("data-rv-flat");
@@ -1454,7 +1466,7 @@ function createRealVinylUI(engine) {
     if (mounted && !holding && overlay.isConnected && mounted.img.isConnected && mounted.img.offsetWidth) lastBox = overlay.getBoundingClientRect();
   };
   function holdStill(ms, atLeast = 0) {
-    if (!mounted || engine.getState().source === "none" || !isOpen()) return;
+    if (!mounted || (engine.getState().source === "none" && !words.shown) || !isOpen()) return;
     const now = performance.now();
     if (holding) {
       holding.until = Math.max(holding.until, now + ms);
@@ -1489,15 +1501,22 @@ function createRealVinylUI(engine) {
   const veil = (img) => {
     if (!holding.veiled.has(img)) holding.veiled.add(img), img.setAttribute("data-rv-cover", "");
   };
+  /* The cover the record belongs on. Between two songs full screen has none for a moment, while the panel behind it has: that
+   * one is not meant as long as full screen is open. */
+  function coverNow() {
+    const track = rvCurrentTrack();
+    const found = track && rvFindCover(track);
+    const behind = found && mounted?.surface === "fullscreen" && found.root !== mounted.root && isOpen() && mounted.root.checkVisibility();
+    return { found, meant: behind ? null : found };
+  }
   /* Moves the record onto the new cover once that has stopped sliding and fading. */
   function watchChange() {
     const h = holding;
     if (!h || !mounted) return;
     const now = performance.now();
-    const track = rvCurrentTrack();
-    const found = track && rvFindCover(track);
+    const { found: any, meant: found } = coverNow();
     if (now > h.until || !isOpen() || (!found && otherView())) {
-      unmount(found);
+      unmount(any);
       return sync();
     }
     if (!overlay.isConnected) mounted.root.append(overlay);
@@ -1519,10 +1538,9 @@ function createRealVinylUI(engine) {
 
   function sync() {
     if (!vinylOn || holding) return;
-    const track = rvCurrentTrack();
-    const found = track && rvFindCover(track);
+    const { found, meant } = coverNow();
     const same = found && mounted && found.img === mounted.img && overlay.parentElement === mounted.host && mounted.img.parentElement === mounted.host;
-    if (mounted && !same && (!found || found.root === mounted.root) && (found || !otherView())) {
+    if (mounted && !same && (!meant || meant.root === mounted.root) && (meant || !otherView())) {
       holdStill(400);
       if (holding) return;
     }
@@ -1575,9 +1593,8 @@ function createRealVinylUI(engine) {
   };
   const watcher = new MutationObserver((list) => {
     if (list.some((m) => !overlay.contains(m.target) && !menu?.contains(m.target) && !backdrop.contains(m.target) && !title.contains(m.target) && !setup?.contains(m.target)) && (holding || concerns(list))) {
-      const track = holding && rvCurrentTrack();
-      const found = track && rvFindCover(track);
-      if (found && engine.getState().source !== "none") veil(found.img); // at once, so the cover never shows
+      const found = holding && coverNow().meant;
+      if (found && (engine.getState().source !== "none" || words.shown)) veil(found.img); // at once, so the cover never shows
       queueSync();
     }
   });
