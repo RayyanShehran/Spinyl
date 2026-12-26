@@ -87,8 +87,13 @@ await later(20);await p.context().setOffline(true);n=api.length;await p.reload()
 ok('nothing is asked for',api.length==n);await wait(700);k=await db('dg15:'+ID);ok('no Discogs photo older than six hours is left on the computer',k.list.every(o=>!o.url)&&k.pick==1);
 await S(()=>{__realVinyl.ui.engine});await p.route(/i\.scdn\.co/,r=>r.abort());await p.reload();ok('also when the cover itself can\'t be loaded, from the saved copy',await shows('made'));await p.unroute(/i\.scdn\.co/);
 await p.context().setOffline(false);ok('back online: the real record again',await shows('discogs'));await wait(500);k=await db('dg15:'+ID);ok('the one that was picked',k.pick==1&&!!k.list[1].url);
+// The picked one is kept, whatever a later search or the picker brings
+{const pick=k.list[1].from+'',is=async()=>{const v=await db('dg15:'+ID);return v.list[v.pick||0].from+''==pick};
+await db('dg15:'+ID,{...k,at:k.at-40*24*H});await S(()=>{const st=window.setTimeout;window.setTimeout=(f,ms,...a)=>st(f,ms==10e3?300:ms,...a);song(2)});await wait(300);n=api.length;await S(()=>song(1));ok('a month later it searches again in the background',await until(async()=>(await db('dg15:'+ID)).at>k.at-H));ok('and the picked record is still the one that is kept',await is()&&(await state()).source=='discogs');
+const old=await db('dg15:'+ID);old.list[old.pick].at-=5.5*H;await db('dg15:'+ID,old);const was=old.list[old.pick].at;await S(()=>{const s=JSON.parse(localStorage['real-vinyl:plays']);s['spotify:album:1'].n=9;localStorage['real-vinyl:plays']=JSON.stringify(s);const now=Date.now.bind(Date);Date.now=()=>now()+660e3;song(2)});
+ok('it is the one that is renewed for an album that is played often',await until(async()=>{const v=await db('dg15:'+ID);return v.list[v.pick].at>was+H})&&await is());await S(()=>song(1));await wait(500);k=await db('dg15:'+ID)}
 // A photo that was taken off Discogs
-k.list[1].from=['404',7];delete k.list[1].url;k.list[1].at=0;await db('dg15:'+ID,k);await p.reload();ok('a photo that is gone from Discogs: another one',await shows('discogs'));k=await db('dg15:'+ID);ok('and it is forgotten',!k.list.some(o=>o.from[0]=='404'));
+{const o=k.list[k.pick];o.from=['404',7];delete o.url;o.at=0}await db('dg15:'+ID,k);await db('mine2:'+ID,['404',7]);await p.reload();ok('a photo that is gone from Discogs: another one',await shows('discogs'));k=await db('dg15:'+ID);ok('and it is forgotten',!k.list.some(o=>o.from[0]=='404'));
 // From the archive
 await db('dg15:'+ID,{at:Date.now()-20*24*H,list:[{...first.list[0],at:undefined,archive:true,from:['archive','x',false]}]});n=api.length;await later(48);await p.reload();ok('a photo from the archive stays',await shows('archive'));await wait(800);ok('without any request, days later',!api.slice(n).length);
 // Downloads and albums that are played often

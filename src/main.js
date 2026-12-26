@@ -665,7 +665,15 @@
   const DAY = 24 * 3600e3, SOON = 20 * 60e3;
   const age = o => o.at ? Date.now() - o.at : 0; // only photos from Discogs have a date
   const expire = o => { delete o.url; o.press = () => renew(o); };
-  const keep = (id, k) => save(keptAs(id), { ...k, list: k.list.map(({ press, loading, failed, ...o }) => { if (age(o) >= SIX_HOURS) delete o.url; return o; }) });
+  // The record picked by hand is the one that is kept and renewed, also when a new search didn't bring it up.
+  async function keep(id, k) {
+    const mine = await load("mine2:" + id); let { list, pick } = k;
+    if (Array.isArray(mine)) {
+      const is = o => o.from + "" === mine + ""; if (!list.some(is)) { const old = (await recall(id))?.list.find(is); if (old) list = [...list, old]; }
+      const n = list.findIndex(is); if (n >= 0) pick = n;
+    }
+    return save(keptAs(id), { ...k, pick, list: list.map(({ press, loading, failed, ...o }) => { if (age(o) >= SIX_HOURS) delete o.url; return o; }) });
+  }
   async function recall(id) {
     const k = await load(keptAs(id)); if (!k) return null;
     for (const o of k.list) { if (o.archive) continue; o.at ||= k.at; if (age(o) >= SIX_HOURS || !o.url) expire(o); }
@@ -813,7 +821,8 @@
     } catch (e) {
       done = true; if (!alive()) return;
       if (e.message === "gone") { // no longer on Discogs
-        kept.list = real.filter(c => c !== o); kept.pick = 0; await (kept.list.length ? keep(s.id, kept) : drop(keptAs(s.id))); if (alive()) update(true); return; }
+        kept.list = real.filter(c => c !== o); kept.pick = 0; for (const k of ["mine2:", "pick10:"]) if (await load(k + s.id) + "" === o.from + "") await drop(k + s.id);
+        await (kept.list.length ? keep(s.id, kept) : drop(keptAs(s.id))); if (alive()) update(true); return; }
       away = o; await showMade(s, alive, real); if (alive() && e.message === "badtoken") { note = "Discogs didn't accept that token. Paste a new one under Discogs token."; tell(note, true); text(); }
     } finally { clearTimeout(timer); }
   }
