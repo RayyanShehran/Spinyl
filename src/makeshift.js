@@ -135,10 +135,10 @@
   let presser = null, pressing = 0, pressed = 0; // ends after a short rest, like the ones that check photos
   function press(cover, made, seed, size = FULL) {
     const [design, color] = made.split(":");
-    presser ||= new Worker(URL.createObjectURL(new Blob([`${TIDY}${readCover};${pressCover};
-      onmessage=async({data:{cover,design,color,seed,size},ports:[to]})=>{try{const c=pressCover(cover,readCover(cover),design,color,seed,size);to.postMessage(await c.convertToBlob({type:"image/webp",quality:.94}))}catch(e){to.postMessage(null)}finally{cover.close();tidy()}}`], { type: "text/javascript" })));
+    presser ||= new Worker(URL.createObjectURL(new Blob([`${TIDY}const asText=${asText};${readCover};${pressCover};
+      onmessage=async({data:{cover,design,color,seed,size},ports:[to]})=>{try{const c=pressCover(cover,readCover(cover),design,color,seed,size);to.postMessage(await asText(await c.convertToBlob({type:"image/webp",quality:.94})))}catch(e){to.postMessage(null)}finally{cover.close();tidy()}}`], { type: "text/javascript" })));
     return new Promise((res, rej) => { const { port1, port2 } = new MessageChannel(); clearTimeout(pressed); pressing++;
-      port1.onmessage = ({ data }) => { port1.close(); if (!--pressing) pressed = setTimeout(() => { presser.terminate(); presser = null; }, REST); data ? res(asText(data)) : rej(new Error("design")); }; presser.onerror = rej;
+      port1.onmessage = ({ data }) => { port1.close(); if (!--pressing) pressed = setTimeout(() => { presser.terminate(); presser = null; }, REST); data ? res(data) : rej(new Error("design")); }; presser.onerror = rej;
       presser.postMessage({ cover, design, color: +color || 0, seed, size }, [port2]); });
   }
   // The designs for an album, the one that suits it best first. The same album always gets the same ones.
@@ -149,9 +149,10 @@
     if (designed?.id === song.id) return designed.designs;
     const img = song.art && await rvLoadFirst([song.art.replace("ab67616d00001e02", "ab67616d0000b273"), song.art]) || await rvLoadFirst([await load("art:" + song.id) || ""]); // the large one if there is one, or the saved copy
     if (!img) return null; keepArt(song, img);
-    const cover = await createImageBitmap(img), { base, inks } = readCover(cover), seed = [...song.id].reduce((h, ch) => Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0, 2166136261);
+    const cover = img.close ? img : await createImageBitmap(img), { base, inks } = readCover(cover), seed = [...song.id].reduce((h, ch) => Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0, 2166136261);
     // Vinyl in a dull color looks dull, so there the picture itself goes on the record
     const dull = Math.max(...base) - Math.min(...base) < 60, colored = seed & 4 ? ["marbled", "splatter"] : ["splatter", "marbled"], order = dull ? ["picture disc", ...colored] : [...colored, "picture disc"];
     const make = made => ({ made, px: FULL, press: () => press(cover, made, seed) });
-    designed = { id: song.id, designs: [...order, ...STYLES.filter(s => !order.includes(s))].map(s => make(s + ":0")), make, colors: [base, ...inks], small: made => press(cover, made, seed, 144) }; return designed.designs;
+    const before = designed?.cover; if (before) setTimeout(() => giveBack(before), 30e3);
+    designed = { id: song.id, cover, designs: [...order, ...STYLES.filter(s => !order.includes(s))].map(s => make(s + ":0")), make, colors: [base, ...inks], small: made => press(cover, made, seed, 144) }; return designed.designs;
   }

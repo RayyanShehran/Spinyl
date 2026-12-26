@@ -46,7 +46,9 @@
   store("readonly", s => s.getAllKeys()).then(keys => keys?.filter(k => /^(dg|ca|pick)\d*:/.test(k) && !/^(dg15|ca15|pick10):/.test(k)).forEach(drop));
 
   // Gives back the memory of drawing areas, pixels and photos right away. Waiting for Chromium to do so adds up to hundreds of megabytes.
-  function giveBack(...things) { for (const t of things) if (t.buffer) t.buffer.transfer?.(0); else if (t.close) t.close(); else t.width = t.height = 0; }
+  function giveBack(...things) { for (const t of things) if (t.buffer) t.buffer.transfer?.(0); else if (t.close) t.close(); else if ("src" in t) t.src = ""; else t.width = t.height = 0; }
+
+  const asText = blob => typeof blob === "string" ? blob : new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
 
   // ---------- finding the record in a photo ----------
   // A 12" record has an outer edge and a label about a third as wide, with the same centre.
@@ -172,8 +174,10 @@
   // Reading pixels needs permission from the image server. If it says no, go through Spicetify's own proxy (image address only, never the token).
   // Once a server has answered, a failure is only a hiccup. Only one that has refused three times and never answered is left to the proxy.
   const servers = {}; // host -> answers, or minus the refusals
+  // Gives the bytes, not a Blob: Spotify's main process holds the contents of those until the tiny object here is cleaned up, which
+  // can take hours. Over many albums that grew without end. For the same reason the workers send pictures back as text.
   async function download(u, patience = 9000) {
-    const host = new URL(u).host, get = async a => { const r = await fetch(a, { signal: AbortSignal.timeout(patience) }); if (!r.ok) throw new Error("image"); return r.blob(); };
+    const host = new URL(u).host, get = async a => { const r = await fetch(a, { signal: AbortSignal.timeout(patience) }); if (!r.ok) throw new Error("image"); return r.arrayBuffer(); };
     if (!(servers[host] <= -3)) try { const file = await get(u); servers[host] = Math.max(0, servers[host] || 0) + 1; return file; }
     catch (e) { if (e.message === "image") throw e; if (e.name !== "TimeoutError" && !(servers[host] > 0)) servers[host] = (servers[host] || 0) - 1; }
     return get("https://cors-proxy.spicetify.app/" + u);
@@ -311,7 +315,7 @@
   // A quick look at a small preview, to know which photos are worth loading. Not strict: null only if it can't be a record.
   async function peek(blob, picture) {
     if (picture === CLEAR) picture = false;
-    const img = await createImageBitmap(blob), d = findDisc(img, 110); if (!d || d.outer < 0.6) return null;
+    const img = await createImageBitmap(new Blob([blob])), d = findDisc(img, 110); if (!d || d.outer < 0.6) return null;
     const w = img.width, near = { x: d.x / w, y: d.y / w, r: (d.a + d.b) / 2 / w };
     if (picture) return { score: d.outer * 2, near };
     if (d.inner < 0.55) return d.outer >= 0.93 ? { score: 0.2, near: null } : null; // it can be a close-up of the label
@@ -320,7 +324,7 @@
   // Runs findDisc and cutDisc on one photo. px: how wide the record is in the photo. dark: black vinyl.
   async function examine(blob, picture, near) {
     const glassy = picture === CLEAR; if (glassy) picture = false;
-    const size = SIZE, img = await createImageBitmap(blob), good = d => d && (d.outer >= 0.84 || (d.outer >= 0.5 && d.inner >= 0.9)); let d = findDisc(img, 260, near); if (!good(d) && near) d = findDisc(img); if (!good(d)) throw new Error(`no whole record${d ? ` (edge ${d.outer.toFixed(2)}, label ${d.inner.toFixed(2)})` : ""}`);
+    const size = SIZE, img = await createImageBitmap(new Blob([blob])), good = d => d && (d.outer >= 0.84 || (d.outer >= 0.5 && d.inner >= 0.9)); let d = findDisc(img, 260, near); if (!good(d) && near) d = findDisc(img); if (!good(d)) throw new Error(`no whole record${d ? ` (edge ${d.outer.toFixed(2)}, label ${d.inner.toFixed(2)})` : ""}`);
     if (!d.ok) { d.lx = d.x; d.ly = d.y; } // no label to center on
     const c = cutDisc(img, d), x = c.getContext("2d"), px = Math.round(2 * Math.min(d.a, d.b)); let im = x.getImageData(0, 0, size, size), o = im.data, line = null;
     const hole = hasHole(o, size); let busy = busyness(c, size);
@@ -364,7 +368,7 @@
   // In a worker: photos and drawing areas are given back as soon as a job is done
   const TIDY = `const used=[];{const C=OffscreenCanvas,b=createImageBitmap;self.OffscreenCanvas=class extends C{constructor(w,h){super(w,h);used.push(this)}};self.createImageBitmap=async(...a)=>{const i=await b(...a);used.push(i);return i}}
     for(const k of['getImageData','createImageData']){const P=OffscreenCanvasRenderingContext2D.prototype,f=P[k];P[k]=function(...a){const i=f.apply(this,a);used.push(i.data);return i}}
-    ${giveBack};const tidy=()=>{for(const o of used.splice(0))try{giveBack(o)}catch{}};`;
+    ${giveBack};const G=OffscreenCanvas.prototype.getContext;OffscreenCanvas.prototype.getContext=function(t,o){return G.call(this,t,{...o,willReadFrequently:true})};const tidy=()=>{for(const o of used.splice(0))try{giveBack(o)}catch{}};`;
   const crew = [], line = []; let broken = false, hire = null, atOnce = 0, resting = 0;
   const slow = job => (job.small ? peek : examine)(job.blob, job.picture, job.near).then(job.done, e => job.done({ no: e.message }));
   // All of them only until the album that plays has a record. The others to choose from can take longer, and what isn't about that
@@ -383,8 +387,8 @@
   }
   const leave = w => { const n = crew.indexOf(w); if (n >= 0) crew.splice(n, 1); w.terminate(); };
   try {
-    const code = `${TIDY}const SIZE=${SIZE},FULL=${FULL},CLEAR="${CLEAR}",document={createElement:()=>new OffscreenCanvas(1,1)};${findDisc};${cutDisc};${busyness};${hasHole};${printed};${isLabel};${pressCover};${isRecord};${sleeveLine};${showsThrough};${clearUp};${mend};${finish};${peek};${examine};
-      onmessage=async({data:[blob,small,picture,near]})=>{let out;try{out=await(small?peek:examine)(blob,picture,near)}catch(e){out={no:e.message}}postMessage(out);tidy()}`;
+    const code = `${TIDY}const SIZE=${SIZE},FULL=${FULL},CLEAR="${CLEAR}",document={createElement:()=>new OffscreenCanvas(1,1)};${findDisc};${cutDisc};${busyness};${hasHole};${printed};${isLabel};${pressCover};${isRecord};${sleeveLine};${showsThrough};${clearUp};${mend};${finish};${peek};${examine};const asText=${asText};
+      onmessage=async({data:[blob,small,picture,near]})=>{let out;try{out=await(small?peek:examine)(blob,picture,near);if(out?.image)out.image=await asText(out.image)}catch(e){out={no:e.message}}postMessage(out);tidy()}`;
     const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
     atOnce = Math.max(2, Math.min(3, (navigator.hardwareConcurrency || 4) - 2));
     hire = () => { const w = new Worker(url);
@@ -392,7 +396,6 @@
       w.onerror = () => { broken = true; if (w.job) slow(w.job); w.job = null; hand(); }; return w; };
   } catch { broken = true; }
   const inspect = (blob, rank, wanted, picture, near, small, refused) => new Promise(done => { const at = line.findIndex(j => j.rank > rank); line.splice(at < 0 ? line.length : at, 0, { blob, rank, wanted, small, picture, near, done: o => { if (o?.no) refused?.(o.no); done(o?.no ? null : o); } }); hand(); });
-  const asText = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
 
   const calls = []; // Discogs allows 60 a minute, in any rhythm
   async function discogs(path, params) {
@@ -439,10 +442,12 @@
   const apart = (a, b) => Math.hypot(0.35 * (a[0] - b[0]), a[1] - b[1], a[2] - b[2]);
   // An average of many shades comes out dull, so give it back some color. Grey stays grey, and pastels stay pale.
   const vivid = ([l, a, b]) => { const c = Math.hypot(a, b), k = l > 0.8 || c < 0.03 ? 1 : Math.max(1, Math.min(1.9, 0.14 / c)); return [l, a * k, b * k]; };
+  // The picture if it is there in time. One that comes later is given back.
+  const soonOr = (picture, ms) => new Promise(r => { let late = false; const t = setTimeout(() => { late = true; r(null); }, ms); picture.then(i => { clearTimeout(t); late ? i && giveBack(i) : r(i); }, () => r(null)); });
   async function coverColors({ art: url, id }) {
     const kept = async () => { const own = await load("art:" + id); return own && rvLoadArtwork(own); };
-    const img = url && (await Promise.race([rvLoadArtwork(url), new Promise(r => setTimeout(r, 1500))]) || await kept()); if (!img) return [];
-    const c = document.createElement("canvas"); c.width = c.height = 96; const x = c.getContext("2d", { willReadFrequently: true }); x.imageSmoothingQuality = "high"; x.drawImage(img, 0, 0, 96, 96);
+    const img = url && (await soonOr(rvLoadArtwork(url), 1500) || await kept()); if (!img) return [];
+    const c = document.createElement("canvas"); c.width = c.height = 96; const x = c.getContext("2d", { willReadFrequently: true }); x.imageSmoothingQuality = "high"; x.drawImage(img, 0, 0, 96, 96); giveBack(img);
     const small = new OffscreenCanvas(48, 48), y = small.getContext("2d", { willReadFrequently: true }); y.imageSmoothingQuality = "high"; y.drawImage(c, 0, 0, 48, 48); const art = y.getImageData(0, 0, 48, 48).data;
     const d = x.getImageData(0, 0, 96, 96).data, main = rvMainColors(d).map(p => ({ lab: vivid(lab(p.rgb)), share: p.share }));
     let area = 0; for (let i = 0; i < d.length; i += 4) if (Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]) > 70) area += 4 / d.length;
@@ -685,7 +690,8 @@
   function lookUp(s) {
     let q = searches.get(s.id); if (q) return q;
     s.log = newLog(); q = { stop: false, log: s.log, got: [], tell: null }; s.more = list => { q.got.push(...list); q.tell?.(); }; searches.set(s.id, q);
-    q.first = new Promise(res => { q.all = search(s, () => !q.stop, res).then(list => { if (list && (list.length || !doubtful(s))) { keep(s.id, { at: Date.now(), list }); keepArt(s); } return list; }).finally(() => { res(null); if (searches.get(s.id) === q) searches.delete(s.id); }); });
+    q.first = new Promise(res => { q.all = search(s, () => !q.stop, res).then(list => { if (list && (list.length || !doubtful(s))) { keep(s.id, { at: Date.now(), list }); keepArt(s); } return list; }).finally(() => { res(null); if (searches.get(s.id) === q) searches.delete(s.id);
+      if (s.log === q.log) s.log = s.more = undefined; }); }); // the list of downloads lives on, and would hold every photo
     q.all.catch(() => {});
     return q;
   }
@@ -733,9 +739,9 @@
   // A small copy of the cover, for a makeshift record without a connection
   async function keepArt(s, img) {
     if (!/^spotify:album:/.test(s.id) || await load("art:" + s.id)) return;
-    img ||= s.art && await rvLoadArtwork(s.art); if (!img) return;
-    const c = new OffscreenCanvas(640, 640), x = c.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(img, 0, 0, 640, 640);
-    try { save("art:" + s.id, await asText(await c.convertToBlob({ type: "image/webp", quality: 0.85 }))); } catch {}
+    const own = !img; img ||= s.art && await rvLoadArtwork(s.art); if (!img) return;
+    const c = document.createElement("canvas"); c.width = c.height = 640; const x = c.getContext("2d", { willReadFrequently: true }); x.imageSmoothingQuality = "high"; x.drawImage(img, 0, 0, 640, 640); if (own) giveBack(img);
+    try { save("art:" + s.id, c.toDataURL("image/webp", 0.85)); } catch {} giveBack(c);
   }
   // Deletes Discogs photos that are too old, also those of albums that aren't played any more
   async function tidyUp() {
@@ -946,10 +952,10 @@
   let presser = null, pressing = 0, pressed = 0; // ends after a short rest, like the ones that check photos
   function press(cover, made, seed, size = FULL) {
     const [design, color] = made.split(":");
-    presser ||= new Worker(URL.createObjectURL(new Blob([`${TIDY}${readCover};${pressCover};
-      onmessage=async({data:{cover,design,color,seed,size},ports:[to]})=>{try{const c=pressCover(cover,readCover(cover),design,color,seed,size);to.postMessage(await c.convertToBlob({type:"image/webp",quality:.94}))}catch(e){to.postMessage(null)}finally{cover.close();tidy()}}`], { type: "text/javascript" })));
+    presser ||= new Worker(URL.createObjectURL(new Blob([`${TIDY}const asText=${asText};${readCover};${pressCover};
+      onmessage=async({data:{cover,design,color,seed,size},ports:[to]})=>{try{const c=pressCover(cover,readCover(cover),design,color,seed,size);to.postMessage(await asText(await c.convertToBlob({type:"image/webp",quality:.94})))}catch(e){to.postMessage(null)}finally{cover.close();tidy()}}`], { type: "text/javascript" })));
     return new Promise((res, rej) => { const { port1, port2 } = new MessageChannel(); clearTimeout(pressed); pressing++;
-      port1.onmessage = ({ data }) => { port1.close(); if (!--pressing) pressed = setTimeout(() => { presser.terminate(); presser = null; }, REST); data ? res(asText(data)) : rej(new Error("design")); }; presser.onerror = rej;
+      port1.onmessage = ({ data }) => { port1.close(); if (!--pressing) pressed = setTimeout(() => { presser.terminate(); presser = null; }, REST); data ? res(data) : rej(new Error("design")); }; presser.onerror = rej;
       presser.postMessage({ cover, design, color: +color || 0, seed, size }, [port2]); });
   }
   // The designs for an album, the one that suits it best first. The same album always gets the same ones.
@@ -960,11 +966,12 @@
     if (designed?.id === song.id) return designed.designs;
     const img = song.art && await rvLoadFirst([song.art.replace("ab67616d00001e02", "ab67616d0000b273"), song.art]) || await rvLoadFirst([await load("art:" + song.id) || ""]); // the large one if there is one, or the saved copy
     if (!img) return null; keepArt(song, img);
-    const cover = await createImageBitmap(img), { base, inks } = readCover(cover), seed = [...song.id].reduce((h, ch) => Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0, 2166136261);
+    const cover = img.close ? img : await createImageBitmap(img), { base, inks } = readCover(cover), seed = [...song.id].reduce((h, ch) => Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0, 2166136261);
     // Vinyl in a dull color looks dull, so there the picture itself goes on the record
     const dull = Math.max(...base) - Math.min(...base) < 60, colored = seed & 4 ? ["marbled", "splatter"] : ["splatter", "marbled"], order = dull ? ["picture disc", ...colored] : [...colored, "picture disc"];
     const make = made => ({ made, px: FULL, press: () => press(cover, made, seed) });
-    designed = { id: song.id, designs: [...order, ...STYLES.filter(s => !order.includes(s))].map(s => make(s + ":0")), make, colors: [base, ...inks], small: made => press(cover, made, seed, 144) }; return designed.designs;
+    const before = designed?.cover; if (before) setTimeout(() => giveBack(before), 30e3);
+    designed = { id: song.id, cover, designs: [...order, ...STYLES.filter(s => !order.includes(s))].map(s => make(s + ":0")), make, colors: [base, ...inks], small: made => press(cover, made, seed, 144) }; return designed.designs;
   }
   // ---------- "Check my albums": looks up many albums in one go, and shows what became of every photo ----------
   const CHECK = 30, THUMB = 96;
@@ -999,7 +1006,7 @@
     mine.ready = true; tell("Album check finished. Copy the result in the … menu.");
   }
   async function small(blob) {
-    try { const i = await createImageBitmap(blob), k = THUMB / Math.max(i.width, i.height), c = new OffscreenCanvas(THUMB, THUMB), x = c.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(i, (THUMB - i.width * k) / 2, (THUMB - i.height * k) / 2, i.width * k, i.height * k); return c; } catch { return null; }
+    try { const i = await createImageBitmap(new Blob([blob])), k = THUMB / Math.max(i.width, i.height), c = new OffscreenCanvas(THUMB, THUMB), x = c.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(i, (THUMB - i.width * k) / 2, (THUMB - i.height * k) / 2, i.width * k, i.height * k); return c; } catch { return null; }
   }
   // The photos of the albums without a real record in color, with what was measured. Green: a record.
   async function checkSheet() {
@@ -1026,12 +1033,12 @@
       id: m.album_uri || t.album?.uri || m.album_title || "", art: art.replace("spotify:image:", "https://i.scdn.co/image/") }; };
 
   let shown = null;
-  function paint(src) { shown = src; disc.dataset.photo = ++photos; draw(); }
+  function paint(src) { if (shown && shown !== src) giveBack(shown); shown = src; disc.dataset.photo = ++photos; draw(); }
   function draw() { dctx.imageSmoothingQuality = "high"; dctx.clearRect(0, 0, disc.width, disc.height); if (shown) dctx.drawImage(shown, 0, 0, disc.width, disc.height); }
   // As many pixels as the screen shows, so the photo is scaled once and stays sharp while turning
   function fit(width) { const n = Math.min(FULL, Math.max(200, Math.round(width * devicePixelRatio))); if (Math.abs(n - disc.width) > 2) { disc.width = disc.height = n; draw(); } }
   const text = () => ui?.refresh();
-  async function showChoice() { const c = choices[pick]; if (!c) return; const mine = job; c.url ||= await c.press(); const i = await loadImg(c.url); if (mine === job && c === choices[pick]) { paint(i); text(); } }
+  async function showChoice() { const c = choices[pick]; if (!c) return; const mine = job; c.url ||= await c.press(); const i = await rvLoadArtwork(c.url); if (!i) throw new Error("image"); if (mine === job && c === choices[pick]) { paint(i); text(); } else giveBack(i); }
   const nothing = () => ls.get("token") ? "No photo of this record found. You can add your own." : "No photo of this record found. Adding a Discogs token finds many more, or use your own photo.";
   const showNone = why => { note = why; text(); };
 
@@ -1625,7 +1632,64 @@ function rvPaintBackground(cover, record) {
   return { canvas, usesRecord, average: `rgb(${average.map(Math.round).join(" ")})` };
 }
 
-function rvLoadArtwork(url) {
+/* Opens a picture in a worker, as a bitmap that can be given back with close(). Chromium keeps what an <img> has decoded long after
+ * its use, five megabytes for each record, and after some songs that adds up to hundreds. */
+const rvOpening = { worker: null, waiting: new Map(), count: 0, rest: 0 };
+function rvOpen(url) {
+  const o = rvOpening;
+  if (!/^(https?|data):/.test(url)) return Promise.resolve(null);
+  try {
+    if (!o.worker) {
+      const code = `onmessage = async ({ data: { id, url } }) => {
+        let picture = null;
+        try {
+          let file;
+          if (url.startsWith("data:")) {
+            const text = atob(url.slice(url.indexOf(",") + 1)), bytes = new Uint8Array(text.length);
+            for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+            file = new Blob([bytes], { type: url.slice(5, url.indexOf(";")) });
+          } else {
+            const get = async (cache) => { const r = await fetch(url, { cache }); if (!r.ok) throw 0; return r.blob(); };
+            file = await get("default").catch(() => get("reload"));
+          }
+          picture = await createImageBitmap(file);
+        } catch {}
+        postMessage({ id, picture }, picture ? [picture] : []);
+      }`;
+      const address = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+      o.worker = new Worker(address);
+      const end = () => {
+        o.worker?.terminate();
+        o.worker = null;
+        for (const done of o.waiting.values()) done(null);
+        o.waiting.clear();
+      };
+      o.worker.onerror = end;
+      o.worker.onmessage = ({ data }) => {
+        URL.revokeObjectURL(address);
+        o.waiting.get(data.id)?.(data.picture);
+        o.waiting.delete(data.id);
+        clearTimeout(o.rest);
+        if (!o.waiting.size) o.rest = setTimeout(end, 5000);
+      };
+    }
+  } catch {
+    return Promise.resolve(null);
+  }
+  clearTimeout(o.rest);
+  return new Promise((done) => {
+    const id = ++o.count;
+    o.waiting.set(id, done);
+    o.worker.postMessage({ id, url });
+  });
+}
+
+/* A bitmap, or an <img> where that isn't possible. Give it back after use. */
+async function rvLoadArtwork(url) {
+  return (await rvOpen(url)) || rvLoadImage(url);
+}
+
+function rvLoadImage(url) {
   return new Promise((resolve) => {
     const img = new Image();
     img.crossOrigin = "anonymous";
@@ -1839,6 +1903,9 @@ const RV_CSS = `
 img[data-rv-cover] { opacity: 0 !important; }
 [data-rv-frame] { background: none !important; box-shadow: none !important; overflow: visible !important; }
 [data-rv-frame]::before, [data-rv-frame]::after { display: none !important; }
+/* Spotify tilts its cover towards the mouse, and would tilt the record with it. Its cover can't be clicked either while it isn't there. */
+[data-rv-frame], [data-rv-level] { transform: none !important; rotate: none !important; scale: none !important; transition: none !important; cursor: default !important; }
+[data-rv-words] :is([data-rv-frame], [data-rv-level]), [data-rv-words] [data-rv-frame] > :not(.rv-overlay, .rv-credit, [data-rv-frame]) { pointer-events: none !important; }
 [data-rv-flat] { background: none !important; box-shadow: none !important; border-color: transparent !important; outline: none !important; }
 [data-rv-flat]::before, [data-rv-flat]::after { display: none !important; }
 /* With the bars hidden all that is left of Spotify there is its cover. Rules for the whole page, as each song brings a new cover,
@@ -1906,6 +1973,8 @@ img[data-rv-cover] { opacity: 0 !important; }
 [data-rv-hush] { opacity: 0 !important; }
 [data-rv-fade] :is([data-rv-hush], [data-rv-hush] *, [data-rv-back]) { transition: opacity .3s, visibility .3s !important; }
 [data-rv-still] { overflow: hidden !important; }
+/* The dark box behind the window's own buttons, where the page draws it */
+[data-rv-bare] [data-rv-corner], [data-rv-bare] [data-rv-corner-before]::before, [data-rv-bare] [data-rv-corner-after]::after { background: none !important; backdrop-filter: none !important; box-shadow: none !important; }
 /* No scrollbar either, whether it is Spotify's own or the browser's, and whichever part of the page it belongs to */
 [data-rv-bare] .os-scrollbar { visibility: hidden !important; }
 [data-rv-bare] :not(.rv-menu, .rv-menu *)::-webkit-scrollbar { display: none !important; }
@@ -2376,8 +2445,27 @@ function createRealVinylUI(engine) {
         el.setAttribute("data-rv-still", "");
       }
   }
+  /* In a normal window the minimize, restore and close buttons are in the top right corner. Themes and Spotify put a dark box there. */
+  function clearCorner() {
+    const inCorner = (left, top, w, h) => top <= 2 && left + w >= innerWidth - 2 && w >= 60 && w <= 280 && h >= 20 && h <= 120;
+    const look = (el, depth) => {
+      if (el === bare.root || el.matches(OURS)) return;
+      const r = el.getBoundingClientRect();
+      if (inCorner(r.left, r.top, r.width, r.height) && rvPainted(getComputedStyle(el))) el.setAttribute("data-rv-corner", "");
+      for (const part of ["before", "after"]) {
+        const s = getComputedStyle(el, `::${part}`);
+        if (s.content === "none" || !/fixed|absolute/.test(s.position) || !(rvPainted(s) || s.backdropFilter !== "none")) continue;
+        const [w, h, top, right] = [s.width, s.height, s.top, s.right].map(parseFloat);
+        const edge = s.position === "fixed" ? innerWidth : r.right;
+        if (inCorner(edge - right - w, (s.position === "fixed" ? 0 : r.top) + top, w, h)) el.setAttribute(`data-rv-corner-${part}`, "");
+      }
+      if (depth) for (const c of el.children) look(c, depth - 1);
+    };
+    look(document.documentElement, 7);
+  }
   function showBars() {
     if (!bare) return;
+    for (const name of ["data-rv-corner", "data-rv-corner-before", "data-rv-corner-after"]) for (const el of document.querySelectorAll(`[${name}]`)) el.removeAttribute(name);
     for (const name of ["data-rv-bare", "data-rv-words"]) document.documentElement.removeAttribute(name);
     for (const el of bare.hushed) el.removeAttribute("data-rv-hush"), el.toggleAttribute("data-rv-back", fading > 0);
     for (const el of bare.still) el.removeAttribute("data-rv-still");
@@ -2410,6 +2498,7 @@ function createRealVinylUI(engine) {
       if (bare?.root !== root) {
         showBars();
         bare = { root, hushed: new Set(), still: new Set() };
+        clearCorner();
         hushBars(); // where they are now, before the picture grows over them
         root.setAttribute("data-rv-stage", "");
         document.documentElement.setAttribute("data-rv-bare", "");
@@ -2590,7 +2679,10 @@ function createRealVinylUI(engine) {
     overlay.classList.toggle("rv-both", two && shown);
     overlay.classList.toggle("rv-cover", beside && !shown);
     overlay.style.setProperty("--rv-btn-x", `${Math.max(0, beside ? 24 - box.left : 0) * k}px`);
-    overlay.style.setProperty("--rv-btn-y", `${(beside && box.left < 0 ? 24 - box.top : 0) * k}px`);
+    // In a normal window Spotify's own menu button is in the corner, on top of everything
+    const buttons = { x: box.left + Math.max(0, beside ? 24 - box.left : 0), y: beside && box.left < 0 ? 24 : box.top };
+    if (bare && buttons.x < 80 && buttons.y < 64) buttons.y = 68;
+    overlay.style.setProperty("--rv-btn-y", `${(buttons.y - box.top) * k}px`);
     Object.assign(overlay.style, {
       left: `${(box.left - side - b.left) * k + host.scrollLeft}px`,
       top: `${(box.top - b.top) * k + host.scrollTop}px`,
@@ -2646,8 +2738,22 @@ function createRealVinylUI(engine) {
     document.documentElement.toggleAttribute("data-rv-dressed", on);
     for (const img of [mounted.img, ...(holding?.veiled || [])]) img.toggleAttribute("data-rv-cover", on);
     for (const f of mounted.frames) f.toggleAttribute("data-rv-frame", on);
-    if (!on) for (const el of document.querySelectorAll("[data-rv-flat]")) el.removeAttribute("data-rv-flat");
+    if (!on) for (const name of ["data-rv-flat", "data-rv-level"]) for (const el of document.querySelectorAll(`[${name}]`)) el.removeAttribute(name);
   }
+  /* The tilt can also be on an element around the cover that isn't as large as the cover */
+  let levelling = 0;
+  addEventListener("pointermove", () => {
+    if (levelling || !mounted || holding || moving || !mounted.frames[0]?.hasAttribute("data-rv-frame")) return;
+    levelling = requestAnimationFrame(() => {
+      levelling = 0;
+      if (!mounted || holding || moving) return;
+      for (let el = mounted.host; el && el !== mounted.root; el = el.parentElement) {
+        const m = getComputedStyle(el).transform;
+        // Moved sideways is how songs slide in; only turned or stretched counts
+        if (m !== "none" && !/^matrix\(1, 0, 0, 1,/.test(m)) el.setAttribute("data-rv-level", "");
+      }
+    });
+  }, { passive: true });
   /* In full screen Spotify also draws a shadow or a shine on elements of their own, as large as the cover. Without the cover
    * they would be left as an outline, most of all when the record is beside the lyrics. */
   function flatten() {
@@ -2874,7 +2980,7 @@ function createRealVinylUI(engine) {
     forgetPeek();
     if (!mounted || holding || document.hidden) return;
     if (undoTint) clearWashes();
-    if (bare) hushBars();
+    if (bare) hushBars(), clearCorner();
     if (!moving && coverAt() !== placedAt) place();
   }, 1500);
   function showTint(on) {
@@ -2915,9 +3021,10 @@ function createRealVinylUI(engine) {
       colorsFor = key;
       const cover = await rvLoadFirst([...(track?.urls || []).filter((u) => !rvArtId(own) || rvArtId(u) === url), own]);
       artRead = !!cover;
-      if (colorsFor !== key) return; // the song changed meanwhile
+      if (colorsFor !== key) return cover && giveBack(cover); // the song changed meanwhile
       if (!cover) setTimeout(() => colorsFor === key && ((colorsFor = ""), queueSync()), 4000); // try again
       const made = cover && rvPaintBackground(cover, source === "none" ? null : engine.element);
+      if (cover) giveBack(cover);
       // Only a cover with too little color has to be painted again when the record changes.
       if (needsRecord !== !!made?.usesRecord) {
         needsRecord = !needsRecord;

@@ -425,7 +425,64 @@ function rvPaintBackground(cover, record) {
   return { canvas, usesRecord, average: `rgb(${average.map(Math.round).join(" ")})` };
 }
 
-function rvLoadArtwork(url) {
+/* Opens a picture in a worker, as a bitmap that can be given back with close(). Chromium keeps what an <img> has decoded long after
+ * its use, five megabytes for each record, and after some songs that adds up to hundreds. */
+const rvOpening = { worker: null, waiting: new Map(), count: 0, rest: 0 };
+function rvOpen(url) {
+  const o = rvOpening;
+  if (!/^(https?|data):/.test(url)) return Promise.resolve(null);
+  try {
+    if (!o.worker) {
+      const code = `onmessage = async ({ data: { id, url } }) => {
+        let picture = null;
+        try {
+          let file;
+          if (url.startsWith("data:")) {
+            const text = atob(url.slice(url.indexOf(",") + 1)), bytes = new Uint8Array(text.length);
+            for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+            file = new Blob([bytes], { type: url.slice(5, url.indexOf(";")) });
+          } else {
+            const get = async (cache) => { const r = await fetch(url, { cache }); if (!r.ok) throw 0; return r.blob(); };
+            file = await get("default").catch(() => get("reload"));
+          }
+          picture = await createImageBitmap(file);
+        } catch {}
+        postMessage({ id, picture }, picture ? [picture] : []);
+      }`;
+      const address = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+      o.worker = new Worker(address);
+      const end = () => {
+        o.worker?.terminate();
+        o.worker = null;
+        for (const done of o.waiting.values()) done(null);
+        o.waiting.clear();
+      };
+      o.worker.onerror = end;
+      o.worker.onmessage = ({ data }) => {
+        URL.revokeObjectURL(address);
+        o.waiting.get(data.id)?.(data.picture);
+        o.waiting.delete(data.id);
+        clearTimeout(o.rest);
+        if (!o.waiting.size) o.rest = setTimeout(end, 5000);
+      };
+    }
+  } catch {
+    return Promise.resolve(null);
+  }
+  clearTimeout(o.rest);
+  return new Promise((done) => {
+    const id = ++o.count;
+    o.waiting.set(id, done);
+    o.worker.postMessage({ id, url });
+  });
+}
+
+/* A bitmap, or an <img> where that isn't possible. Give it back after use. */
+async function rvLoadArtwork(url) {
+  return (await rvOpen(url)) || rvLoadImage(url);
+}
+
+function rvLoadImage(url) {
   return new Promise((resolve) => {
     const img = new Image();
     img.crossOrigin = "anonymous";
@@ -639,6 +696,9 @@ const RV_CSS = `
 img[data-rv-cover] { opacity: 0 !important; }
 [data-rv-frame] { background: none !important; box-shadow: none !important; overflow: visible !important; }
 [data-rv-frame]::before, [data-rv-frame]::after { display: none !important; }
+/* Spotify tilts its cover towards the mouse, and would tilt the record with it. Its cover can't be clicked either while it isn't there. */
+[data-rv-frame], [data-rv-level] { transform: none !important; rotate: none !important; scale: none !important; transition: none !important; cursor: default !important; }
+[data-rv-words] :is([data-rv-frame], [data-rv-level]), [data-rv-words] [data-rv-frame] > :not(.rv-overlay, .rv-credit, [data-rv-frame]) { pointer-events: none !important; }
 [data-rv-flat] { background: none !important; box-shadow: none !important; border-color: transparent !important; outline: none !important; }
 [data-rv-flat]::before, [data-rv-flat]::after { display: none !important; }
 /* With the bars hidden all that is left of Spotify there is its cover. Rules for the whole page, as each song brings a new cover,
@@ -706,6 +766,8 @@ img[data-rv-cover] { opacity: 0 !important; }
 [data-rv-hush] { opacity: 0 !important; }
 [data-rv-fade] :is([data-rv-hush], [data-rv-hush] *, [data-rv-back]) { transition: opacity .3s, visibility .3s !important; }
 [data-rv-still] { overflow: hidden !important; }
+/* The dark box behind the window's own buttons, where the page draws it */
+[data-rv-bare] [data-rv-corner], [data-rv-bare] [data-rv-corner-before]::before, [data-rv-bare] [data-rv-corner-after]::after { background: none !important; backdrop-filter: none !important; box-shadow: none !important; }
 /* No scrollbar either, whether it is Spotify's own or the browser's, and whichever part of the page it belongs to */
 [data-rv-bare] .os-scrollbar { visibility: hidden !important; }
 [data-rv-bare] :not(.rv-menu, .rv-menu *)::-webkit-scrollbar { display: none !important; }
@@ -1176,8 +1238,27 @@ function createRealVinylUI(engine) {
         el.setAttribute("data-rv-still", "");
       }
   }
+  /* In a normal window the minimize, restore and close buttons are in the top right corner. Themes and Spotify put a dark box there. */
+  function clearCorner() {
+    const inCorner = (left, top, w, h) => top <= 2 && left + w >= innerWidth - 2 && w >= 60 && w <= 280 && h >= 20 && h <= 120;
+    const look = (el, depth) => {
+      if (el === bare.root || el.matches(OURS)) return;
+      const r = el.getBoundingClientRect();
+      if (inCorner(r.left, r.top, r.width, r.height) && rvPainted(getComputedStyle(el))) el.setAttribute("data-rv-corner", "");
+      for (const part of ["before", "after"]) {
+        const s = getComputedStyle(el, `::${part}`);
+        if (s.content === "none" || !/fixed|absolute/.test(s.position) || !(rvPainted(s) || s.backdropFilter !== "none")) continue;
+        const [w, h, top, right] = [s.width, s.height, s.top, s.right].map(parseFloat);
+        const edge = s.position === "fixed" ? innerWidth : r.right;
+        if (inCorner(edge - right - w, (s.position === "fixed" ? 0 : r.top) + top, w, h)) el.setAttribute(`data-rv-corner-${part}`, "");
+      }
+      if (depth) for (const c of el.children) look(c, depth - 1);
+    };
+    look(document.documentElement, 7);
+  }
   function showBars() {
     if (!bare) return;
+    for (const name of ["data-rv-corner", "data-rv-corner-before", "data-rv-corner-after"]) for (const el of document.querySelectorAll(`[${name}]`)) el.removeAttribute(name);
     for (const name of ["data-rv-bare", "data-rv-words"]) document.documentElement.removeAttribute(name);
     for (const el of bare.hushed) el.removeAttribute("data-rv-hush"), el.toggleAttribute("data-rv-back", fading > 0);
     for (const el of bare.still) el.removeAttribute("data-rv-still");
@@ -1210,6 +1291,7 @@ function createRealVinylUI(engine) {
       if (bare?.root !== root) {
         showBars();
         bare = { root, hushed: new Set(), still: new Set() };
+        clearCorner();
         hushBars(); // where they are now, before the picture grows over them
         root.setAttribute("data-rv-stage", "");
         document.documentElement.setAttribute("data-rv-bare", "");
@@ -1390,7 +1472,10 @@ function createRealVinylUI(engine) {
     overlay.classList.toggle("rv-both", two && shown);
     overlay.classList.toggle("rv-cover", beside && !shown);
     overlay.style.setProperty("--rv-btn-x", `${Math.max(0, beside ? 24 - box.left : 0) * k}px`);
-    overlay.style.setProperty("--rv-btn-y", `${(beside && box.left < 0 ? 24 - box.top : 0) * k}px`);
+    // In a normal window Spotify's own menu button is in the corner, on top of everything
+    const buttons = { x: box.left + Math.max(0, beside ? 24 - box.left : 0), y: beside && box.left < 0 ? 24 : box.top };
+    if (bare && buttons.x < 80 && buttons.y < 64) buttons.y = 68;
+    overlay.style.setProperty("--rv-btn-y", `${(buttons.y - box.top) * k}px`);
     Object.assign(overlay.style, {
       left: `${(box.left - side - b.left) * k + host.scrollLeft}px`,
       top: `${(box.top - b.top) * k + host.scrollTop}px`,
@@ -1446,8 +1531,22 @@ function createRealVinylUI(engine) {
     document.documentElement.toggleAttribute("data-rv-dressed", on);
     for (const img of [mounted.img, ...(holding?.veiled || [])]) img.toggleAttribute("data-rv-cover", on);
     for (const f of mounted.frames) f.toggleAttribute("data-rv-frame", on);
-    if (!on) for (const el of document.querySelectorAll("[data-rv-flat]")) el.removeAttribute("data-rv-flat");
+    if (!on) for (const name of ["data-rv-flat", "data-rv-level"]) for (const el of document.querySelectorAll(`[${name}]`)) el.removeAttribute(name);
   }
+  /* The tilt can also be on an element around the cover that isn't as large as the cover */
+  let levelling = 0;
+  addEventListener("pointermove", () => {
+    if (levelling || !mounted || holding || moving || !mounted.frames[0]?.hasAttribute("data-rv-frame")) return;
+    levelling = requestAnimationFrame(() => {
+      levelling = 0;
+      if (!mounted || holding || moving) return;
+      for (let el = mounted.host; el && el !== mounted.root; el = el.parentElement) {
+        const m = getComputedStyle(el).transform;
+        // Moved sideways is how songs slide in; only turned or stretched counts
+        if (m !== "none" && !/^matrix\(1, 0, 0, 1,/.test(m)) el.setAttribute("data-rv-level", "");
+      }
+    });
+  }, { passive: true });
   /* In full screen Spotify also draws a shadow or a shine on elements of their own, as large as the cover. Without the cover
    * they would be left as an outline, most of all when the record is beside the lyrics. */
   function flatten() {
@@ -1674,7 +1773,7 @@ function createRealVinylUI(engine) {
     forgetPeek();
     if (!mounted || holding || document.hidden) return;
     if (undoTint) clearWashes();
-    if (bare) hushBars();
+    if (bare) hushBars(), clearCorner();
     if (!moving && coverAt() !== placedAt) place();
   }, 1500);
   function showTint(on) {
@@ -1715,9 +1814,10 @@ function createRealVinylUI(engine) {
       colorsFor = key;
       const cover = await rvLoadFirst([...(track?.urls || []).filter((u) => !rvArtId(own) || rvArtId(u) === url), own]);
       artRead = !!cover;
-      if (colorsFor !== key) return; // the song changed meanwhile
+      if (colorsFor !== key) return cover && giveBack(cover); // the song changed meanwhile
       if (!cover) setTimeout(() => colorsFor === key && ((colorsFor = ""), queueSync()), 4000); // try again
       const made = cover && rvPaintBackground(cover, source === "none" ? null : engine.element);
+      if (cover) giveBack(cover);
       // Only a cover with too little color has to be painted again when the record changes.
       if (needsRecord !== !!made?.usesRecord) {
         needsRecord = !needsRecord;

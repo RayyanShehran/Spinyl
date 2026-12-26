@@ -46,7 +46,9 @@
   store("readonly", s => s.getAllKeys()).then(keys => keys?.filter(k => /^(dg|ca|pick)\d*:/.test(k) && !/^(dg15|ca15|pick10):/.test(k)).forEach(drop));
 
   // Gives back the memory of drawing areas, pixels and photos right away. Waiting for Chromium to do so adds up to hundreds of megabytes.
-  function giveBack(...things) { for (const t of things) if (t.buffer) t.buffer.transfer?.(0); else if (t.close) t.close(); else t.width = t.height = 0; }
+  function giveBack(...things) { for (const t of things) if (t.buffer) t.buffer.transfer?.(0); else if (t.close) t.close(); else if ("src" in t) t.src = ""; else t.width = t.height = 0; }
+
+  const asText = blob => typeof blob === "string" ? blob : new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
 
   // ---------- finding the record in a photo ----------
   // A 12" record has an outer edge and a label about a third as wide, with the same centre.
@@ -172,8 +174,10 @@
   // Reading pixels needs permission from the image server. If it says no, go through Spicetify's own proxy (image address only, never the token).
   // Once a server has answered, a failure is only a hiccup. Only one that has refused three times and never answered is left to the proxy.
   const servers = {}; // host -> answers, or minus the refusals
+  // Gives the bytes, not a Blob: Spotify's main process holds the contents of those until the tiny object here is cleaned up, which
+  // can take hours. Over many albums that grew without end. For the same reason the workers send pictures back as text.
   async function download(u, patience = 9000) {
-    const host = new URL(u).host, get = async a => { const r = await fetch(a, { signal: AbortSignal.timeout(patience) }); if (!r.ok) throw new Error("image"); return r.blob(); };
+    const host = new URL(u).host, get = async a => { const r = await fetch(a, { signal: AbortSignal.timeout(patience) }); if (!r.ok) throw new Error("image"); return r.arrayBuffer(); };
     if (!(servers[host] <= -3)) try { const file = await get(u); servers[host] = Math.max(0, servers[host] || 0) + 1; return file; }
     catch (e) { if (e.message === "image") throw e; if (e.name !== "TimeoutError" && !(servers[host] > 0)) servers[host] = (servers[host] || 0) - 1; }
     return get("https://cors-proxy.spicetify.app/" + u);
@@ -311,7 +315,7 @@
   // A quick look at a small preview, to know which photos are worth loading. Not strict: null only if it can't be a record.
   async function peek(blob, picture) {
     if (picture === CLEAR) picture = false;
-    const img = await createImageBitmap(blob), d = findDisc(img, 110); if (!d || d.outer < 0.6) return null;
+    const img = await createImageBitmap(new Blob([blob])), d = findDisc(img, 110); if (!d || d.outer < 0.6) return null;
     const w = img.width, near = { x: d.x / w, y: d.y / w, r: (d.a + d.b) / 2 / w };
     if (picture) return { score: d.outer * 2, near };
     if (d.inner < 0.55) return d.outer >= 0.93 ? { score: 0.2, near: null } : null; // it can be a close-up of the label
@@ -320,7 +324,7 @@
   // Runs findDisc and cutDisc on one photo. px: how wide the record is in the photo. dark: black vinyl.
   async function examine(blob, picture, near) {
     const glassy = picture === CLEAR; if (glassy) picture = false;
-    const size = SIZE, img = await createImageBitmap(blob), good = d => d && (d.outer >= 0.84 || (d.outer >= 0.5 && d.inner >= 0.9)); let d = findDisc(img, 260, near); if (!good(d) && near) d = findDisc(img); if (!good(d)) throw new Error(`no whole record${d ? ` (edge ${d.outer.toFixed(2)}, label ${d.inner.toFixed(2)})` : ""}`);
+    const size = SIZE, img = await createImageBitmap(new Blob([blob])), good = d => d && (d.outer >= 0.84 || (d.outer >= 0.5 && d.inner >= 0.9)); let d = findDisc(img, 260, near); if (!good(d) && near) d = findDisc(img); if (!good(d)) throw new Error(`no whole record${d ? ` (edge ${d.outer.toFixed(2)}, label ${d.inner.toFixed(2)})` : ""}`);
     if (!d.ok) { d.lx = d.x; d.ly = d.y; } // no label to center on
     const c = cutDisc(img, d), x = c.getContext("2d"), px = Math.round(2 * Math.min(d.a, d.b)); let im = x.getImageData(0, 0, size, size), o = im.data, line = null;
     const hole = hasHole(o, size); let busy = busyness(c, size);
@@ -364,7 +368,7 @@
   // In a worker: photos and drawing areas are given back as soon as a job is done
   const TIDY = `const used=[];{const C=OffscreenCanvas,b=createImageBitmap;self.OffscreenCanvas=class extends C{constructor(w,h){super(w,h);used.push(this)}};self.createImageBitmap=async(...a)=>{const i=await b(...a);used.push(i);return i}}
     for(const k of['getImageData','createImageData']){const P=OffscreenCanvasRenderingContext2D.prototype,f=P[k];P[k]=function(...a){const i=f.apply(this,a);used.push(i.data);return i}}
-    ${giveBack};const tidy=()=>{for(const o of used.splice(0))try{giveBack(o)}catch{}};`;
+    ${giveBack};const G=OffscreenCanvas.prototype.getContext;OffscreenCanvas.prototype.getContext=function(t,o){return G.call(this,t,{...o,willReadFrequently:true})};const tidy=()=>{for(const o of used.splice(0))try{giveBack(o)}catch{}};`;
   const crew = [], line = []; let broken = false, hire = null, atOnce = 0, resting = 0;
   const slow = job => (job.small ? peek : examine)(job.blob, job.picture, job.near).then(job.done, e => job.done({ no: e.message }));
   // All of them only until the album that plays has a record. The others to choose from can take longer, and what isn't about that
@@ -383,8 +387,8 @@
   }
   const leave = w => { const n = crew.indexOf(w); if (n >= 0) crew.splice(n, 1); w.terminate(); };
   try {
-    const code = `${TIDY}const SIZE=${SIZE},FULL=${FULL},CLEAR="${CLEAR}",document={createElement:()=>new OffscreenCanvas(1,1)};${findDisc};${cutDisc};${busyness};${hasHole};${printed};${isLabel};${pressCover};${isRecord};${sleeveLine};${showsThrough};${clearUp};${mend};${finish};${peek};${examine};
-      onmessage=async({data:[blob,small,picture,near]})=>{let out;try{out=await(small?peek:examine)(blob,picture,near)}catch(e){out={no:e.message}}postMessage(out);tidy()}`;
+    const code = `${TIDY}const SIZE=${SIZE},FULL=${FULL},CLEAR="${CLEAR}",document={createElement:()=>new OffscreenCanvas(1,1)};${findDisc};${cutDisc};${busyness};${hasHole};${printed};${isLabel};${pressCover};${isRecord};${sleeveLine};${showsThrough};${clearUp};${mend};${finish};${peek};${examine};const asText=${asText};
+      onmessage=async({data:[blob,small,picture,near]})=>{let out;try{out=await(small?peek:examine)(blob,picture,near);if(out?.image)out.image=await asText(out.image)}catch(e){out={no:e.message}}postMessage(out);tidy()}`;
     const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
     atOnce = Math.max(2, Math.min(3, (navigator.hardwareConcurrency || 4) - 2));
     hire = () => { const w = new Worker(url);
@@ -392,7 +396,6 @@
       w.onerror = () => { broken = true; if (w.job) slow(w.job); w.job = null; hand(); }; return w; };
   } catch { broken = true; }
   const inspect = (blob, rank, wanted, picture, near, small, refused) => new Promise(done => { const at = line.findIndex(j => j.rank > rank); line.splice(at < 0 ? line.length : at, 0, { blob, rank, wanted, small, picture, near, done: o => { if (o?.no) refused?.(o.no); done(o?.no ? null : o); } }); hand(); });
-  const asText = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
 
   const calls = []; // Discogs allows 60 a minute, in any rhythm
   async function discogs(path, params) {
@@ -439,10 +442,12 @@
   const apart = (a, b) => Math.hypot(0.35 * (a[0] - b[0]), a[1] - b[1], a[2] - b[2]);
   // An average of many shades comes out dull, so give it back some color. Grey stays grey, and pastels stay pale.
   const vivid = ([l, a, b]) => { const c = Math.hypot(a, b), k = l > 0.8 || c < 0.03 ? 1 : Math.max(1, Math.min(1.9, 0.14 / c)); return [l, a * k, b * k]; };
+  // The picture if it is there in time. One that comes later is given back.
+  const soonOr = (picture, ms) => new Promise(r => { let late = false; const t = setTimeout(() => { late = true; r(null); }, ms); picture.then(i => { clearTimeout(t); late ? i && giveBack(i) : r(i); }, () => r(null)); });
   async function coverColors({ art: url, id }) {
     const kept = async () => { const own = await load("art:" + id); return own && rvLoadArtwork(own); };
-    const img = url && (await Promise.race([rvLoadArtwork(url), new Promise(r => setTimeout(r, 1500))]) || await kept()); if (!img) return [];
-    const c = document.createElement("canvas"); c.width = c.height = 96; const x = c.getContext("2d", { willReadFrequently: true }); x.imageSmoothingQuality = "high"; x.drawImage(img, 0, 0, 96, 96);
+    const img = url && (await soonOr(rvLoadArtwork(url), 1500) || await kept()); if (!img) return [];
+    const c = document.createElement("canvas"); c.width = c.height = 96; const x = c.getContext("2d", { willReadFrequently: true }); x.imageSmoothingQuality = "high"; x.drawImage(img, 0, 0, 96, 96); giveBack(img);
     const small = new OffscreenCanvas(48, 48), y = small.getContext("2d", { willReadFrequently: true }); y.imageSmoothingQuality = "high"; y.drawImage(c, 0, 0, 48, 48); const art = y.getImageData(0, 0, 48, 48).data;
     const d = x.getImageData(0, 0, 96, 96).data, main = rvMainColors(d).map(p => ({ lab: vivid(lab(p.rgb)), share: p.share }));
     let area = 0; for (let i = 0; i < d.length; i += 4) if (Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]) > 70) area += 4 / d.length;
@@ -685,7 +690,8 @@
   function lookUp(s) {
     let q = searches.get(s.id); if (q) return q;
     s.log = newLog(); q = { stop: false, log: s.log, got: [], tell: null }; s.more = list => { q.got.push(...list); q.tell?.(); }; searches.set(s.id, q);
-    q.first = new Promise(res => { q.all = search(s, () => !q.stop, res).then(list => { if (list && (list.length || !doubtful(s))) { keep(s.id, { at: Date.now(), list }); keepArt(s); } return list; }).finally(() => { res(null); if (searches.get(s.id) === q) searches.delete(s.id); }); });
+    q.first = new Promise(res => { q.all = search(s, () => !q.stop, res).then(list => { if (list && (list.length || !doubtful(s))) { keep(s.id, { at: Date.now(), list }); keepArt(s); } return list; }).finally(() => { res(null); if (searches.get(s.id) === q) searches.delete(s.id);
+      if (s.log === q.log) s.log = s.more = undefined; }); }); // the list of downloads lives on, and would hold every photo
     q.all.catch(() => {});
     return q;
   }
@@ -733,9 +739,9 @@
   // A small copy of the cover, for a makeshift record without a connection
   async function keepArt(s, img) {
     if (!/^spotify:album:/.test(s.id) || await load("art:" + s.id)) return;
-    img ||= s.art && await rvLoadArtwork(s.art); if (!img) return;
-    const c = new OffscreenCanvas(640, 640), x = c.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(img, 0, 0, 640, 640);
-    try { save("art:" + s.id, await asText(await c.convertToBlob({ type: "image/webp", quality: 0.85 }))); } catch {}
+    const own = !img; img ||= s.art && await rvLoadArtwork(s.art); if (!img) return;
+    const c = document.createElement("canvas"); c.width = c.height = 640; const x = c.getContext("2d", { willReadFrequently: true }); x.imageSmoothingQuality = "high"; x.drawImage(img, 0, 0, 640, 640); if (own) giveBack(img);
+    try { save("art:" + s.id, c.toDataURL("image/webp", 0.85)); } catch {} giveBack(c);
   }
   // Deletes Discogs photos that are too old, also those of albums that aren't played any more
   async function tidyUp() {
@@ -825,12 +831,12 @@
       id: m.album_uri || t.album?.uri || m.album_title || "", art: art.replace("spotify:image:", "https://i.scdn.co/image/") }; };
 
   let shown = null;
-  function paint(src) { shown = src; disc.dataset.photo = ++photos; draw(); }
+  function paint(src) { if (shown && shown !== src) giveBack(shown); shown = src; disc.dataset.photo = ++photos; draw(); }
   function draw() { dctx.imageSmoothingQuality = "high"; dctx.clearRect(0, 0, disc.width, disc.height); if (shown) dctx.drawImage(shown, 0, 0, disc.width, disc.height); }
   // As many pixels as the screen shows, so the photo is scaled once and stays sharp while turning
   function fit(width) { const n = Math.min(FULL, Math.max(200, Math.round(width * devicePixelRatio))); if (Math.abs(n - disc.width) > 2) { disc.width = disc.height = n; draw(); } }
   const text = () => ui?.refresh();
-  async function showChoice() { const c = choices[pick]; if (!c) return; const mine = job; c.url ||= await c.press(); const i = await loadImg(c.url); if (mine === job && c === choices[pick]) { paint(i); text(); } }
+  async function showChoice() { const c = choices[pick]; if (!c) return; const mine = job; c.url ||= await c.press(); const i = await rvLoadArtwork(c.url); if (!i) throw new Error("image"); if (mine === job && c === choices[pick]) { paint(i); text(); } else giveBack(i); }
   const nothing = () => ls.get("token") ? "No photo of this record found. You can add your own." : "No photo of this record found. Adding a Discogs token finds many more, or use your own photo.";
   const showNone = why => { note = why; text(); };
 
