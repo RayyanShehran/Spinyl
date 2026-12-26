@@ -397,16 +397,19 @@
   // Needs no token. MusicBrainz knows the pressings, the archive has their photos, often sharper than those on Discogs.
   // It doesn't say how popular a pressing is, so its photos rank after the Discogs ones that are as good.
   const archived = async (o, rank, file, picture) => ({ url: await asText(o.image), score: o.score + o.clear, px: o.px, dark: o.dark, rank, archive: true, from: ["archive", file, picture] });
+  const unanswered = new Set(); // albums it was too busy for: look again next time instead of settling on a smaller photo
   async function searchArchive(song, alive, art, onPhoto) {
     const quote = t => `"${t.replace(/[\\"]/g, "\\$&")}"`, album = clean(song.album);
     const query = new URLSearchParams({ query: `release:${quote(album)} AND artist:${quote(song.artist)} AND format:*Vinyl`, fmt: "json", limit: 50 });
     let found = null;
     // One request a second at most, and it answers 503 when it is busy
-    for (let i = 0; i < 5 && !found && alive(); i++) {
-      if (i) await new Promise(r => setTimeout(r, 1200));
-      const r = await fetch("https://musicbrainz.org/ws/2/release?" + query, { signal: AbortSignal.timeout(9000) });
-      if (r.ok) found = await r.json(); else if (r.status !== 503) return;
+    for (let i = 0; i < 9 && !found && alive(); i++) {
+      if (i) await new Promise(r => setTimeout(r, 1000 + 300 * i));
+      const r = await fetch("https://musicbrainz.org/ws/2/release?" + query, { signal: AbortSignal.timeout(9000) }).catch(() => null);
+      if (r?.ok) found = await r.json(); else if (r && r.status < 500) return;
     }
+    if (!found) { unanswered.add(song.id); return; }
+    unanswered.delete(song.id);
     const tint = r => isColored({ formats: [{ text: r.disambiguation }] });
     const cover = await art, off = r => tint(r) ? taste(r.disambiguation, cover) : 99;
     const hits = (found?.releases || []).filter(r => { const t = plain(r.title || ""); return t.includes(plain(album)) && sameAlbum(t + " " + plain((r.disambiguation || "") + " " + (r["release-group"]?.title || "")), plain(album)); }).sort((a, b) => off(a) - off(b)).slice(0, 16);
@@ -436,7 +439,7 @@
       if (again.length) { onFirst(again); const others = await photosOf(pick[0], 0, alive).catch(() => []); return [...again, ...others.filter(o => o.from[1] !== pick[1])]; }
     }
     const list = await searchBoth(song, alive, onFirst), top = list?.[0];
-    if (top && ls.get("token") && kind(top) === 0 && top.px >= SHARP) save("pick8:" + song.id, top.from);
+    if (top && ls.get("token") && (size(top) === 4 || !unanswered.has(song.id)) && kind(top) === 0 && top.px >= SHARP) save("pick8:" + song.id, top.from);
     return list;
   }
   async function searchBoth(song, alive, onFirst) {
