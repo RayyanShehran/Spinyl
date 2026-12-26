@@ -275,7 +275,7 @@
       w.onmessage = ({ data }) => { w.job?.done(data); w.job = null; idle.push(w); hand(); };
       w.onerror = () => { broken = true; if (w.job) slow(w.job); w.job = null; hand(); }; }
   } catch { broken = true; }
-  const inspect = (blob, rank, wanted, picture, near, small) => new Promise(done => { const at = line.findIndex(j => j.rank > rank); line.splice(at < 0 ? line.length : at, 0, { blob, rank, wanted, small, picture, near, done: o => { if (o?.no && !small) count(o.no); done(o?.no ? null : o); } }); hand(); });
+  const inspect = (blob, rank, wanted, picture, near, small, refused) => new Promise(done => { const at = line.findIndex(j => j.rank > rank); line.splice(at < 0 ? line.length : at, 0, { blob, rank, wanted, small, picture, near, done: o => { if (o?.no && !small) { count(o.no); refused?.(o.no); } done(o?.no ? null : o); } }); hand(); });
   const asText = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
 
   const calls = []; // Discogs allows 60 a minute, in any rhythm
@@ -351,6 +351,7 @@
   let started = 0, took = [];
   const tried = {}; // what became of the releases and photos of the last search
   let counting = false;
+  const looked = new Map(); // release -> its format and what became of its photos
   const count = (what, n = 1) => { if (counting) tried[what] = (tried[what] || 0) + n; };
   const step = name => { if (!took.some(t => t[0] === name)) took.push([name, Math.round(performance.now() - started) / 1000]); };
   // The photos of a release are in order, the first side before the second. The second has to be clearly better.
@@ -360,6 +361,7 @@
   async function photosOf(id, rank, wanted, only) {
     const rel = await discogs("/releases/" + id, {}), got = [], picture = isPicture(textOf(rel)); step("release");
     let photos = (rel.images || []).slice(0, 12).map((m, n) => ({ ...m, n, score: 0 })).filter(m => m.uri && (only === undefined || m.n === only));
+    const seen = { format: textOf(rel) || "plain", photos: [] }; if (counting) looked.set(rel.id, seen);
     if (only === undefined) { count("releases"); count("photos", photos.length); photos = (await Promise.all(photos.map(async m => {
       if (!m.uri150) return m;
       let file; try { file = await download(m.uri150, 4000); } catch { return m; } // judge the photo itself
@@ -372,7 +374,7 @@
     for (let i = 0; i < photos.length && wanted(); i += 2) {
       let enough; const good = new Promise(r => enough = r);
       await Promise.race([good, Promise.all(photos.slice(i, i + 2).map(async m => { try {
-        let file; try { file = await download(m.uri); } catch { count("not loaded"); lost.add(rel.id); return; } step("photo loaded"); const o = await inspect(file, rank, wanted, picture, m.near); if (!o) return; step("record found");
+        let file; try { file = await download(m.uri); } catch { count("not loaded"); lost.add(rel.id); return; } step("photo loaded"); const o = await inspect(file, rank, wanted, picture, m.near, false, why => seen.photos.push(`${m.n + 1} ${why}`)); if (!o) return; step("record found"); seen.photos.push(`${m.n + 1} ${o.dark ? "BLACK" : "OK"} ${o.px}px`);
         got.push({ url: await asText(o.image), score: o.score + o.clear, px: o.px, dark: o.dark, seen: o.seen, rank, link: rel.uri, from: [id, m.n] });
         if (!o.dark && o.px >= SHARP) m === photos[i] ? enough() : setTimeout(enough, 2500); // not whichever loads first, or the choice would change from day to day
       } catch {} }))]);
@@ -707,7 +709,7 @@
     if (!ui.isShown()) { song = null; return; } // don't search while hidden
     showNone("Looking for the real record…");
     try {
-      started = performance.now(); took = []; counting = true; for (const k in tried) delete tried[k]; const q = lookUp(s), first = await q.first; step(first ? "shown" : "nothing found"); if (!alive()) return;
+      started = performance.now(); took = []; counting = true; for (const k in tried) delete tried[k]; looked.clear(); const q = lookUp(s), first = await q.first; step(first ? "shown" : "nothing found"); if (!alive()) return;
       const off = first && await offColor(s, first); if (!alive()) return;
       if (first) { choices = first; shownAt = Date.now(); off ? await showMade(s, alive, first) : showChoice(); if (!alive()) return; }
       const list = await q.all; if (!alive() || !list) return; counting = false;
@@ -2289,7 +2291,7 @@ function createRealVinylUI(engine) {
     push: by => { owed += by; },
     getTimes: () => `${took.map(t => t.join(" ")).join(", ") || "-"}${Object.values(servers).some(n => n <= -3) ? ", photos through the proxy" : ""}`,
     getHistory: () => JSON.parse(ls.get("log") || "[]").join("\n  ") || "none yet",
-    getSearch: () => `${song ? `${song.artist} | ${song.album}` : "-"}: ${Object.entries(tried).map(([k, n]) => `${n} ${k}`).join(", ") || "nothing new looked up"}`,
+    getSearch: () => `${song ? `${song.artist} | ${song.album}` : "-"}: ${Object.entries(tried).map(([k, n]) => `${n} ${k}`).join(", ") || "nothing new looked up"}${[...looked].map(([id, r]) => `\n  ${id} [${r.format.slice(0, 70)}] photos: ${r.photos.join(", ") || "none looks like a record"}`).join("")}\n  shown: ${choices[pick]?.from?.join(" photo ") || choices[pick]?.made || "-"}`,
     getState: () => { const c = choices[pick]; return {
       source: c?.url ? (c.own ? "own" : c.made ? "made" : c.archive ? "archive" : "discogs") : "none", discogsUrl: discogsLink(c), note: c?.made ? "This record is a made-up design from the album cover. " + (choices.some(o => !o.made) ? "The real ones found have other colors, see them with Try another photo." : nothing()) : c ? "" : note,
       canTryAnother: choices.length > 1, real: choices.some(o => !o.made), px: c?.px, find: song && `https://www.google.com/search?${new URLSearchParams({ q: `${song.artist} ${clean(song.album)} vinyl record disc`, udm: 2, tbs: "isz:l" })}`, crackle: crackOn, hasToken: !!ls.get("token") }; },
