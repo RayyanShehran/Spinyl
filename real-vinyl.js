@@ -1,15 +1,33 @@
 // Real Vinyl for Spotify (Spicetify extension)
-// Shows a photo of the album's actual record, spinning with the music.
-// Order: your own photo > disc photo from Discogs > plain record with the album cover.
+// Puts the album's actual record, spinning with the music, where Spotify shows the cover.
+// Order: your own photo > disc photo from Discogs or the Cover Art Archive > a makeshift record drawn from the cover.
 (function realVinyl() {
   const S = window.Spicetify;
+  if (!window.__realVinylTidy) { window.__realVinylTidy = true; tidyStyles(); }
   if (!S || !S.Player || !S.Player.data || !S.Platform || !document.body) { setTimeout(realVinyl, 300); return; }
   if (window.__realVinyl) return;
 
-  const KEY = "real-vinyl:", SIZE = 900, SIX_HOURS = 6 * 3600e3;
+  const KEY = "real-vinyl:", SIZE = 900, FULL = 1080, SIX_HOURS = 6 * 3600e3;
   const ls = { get: k => { try { return localStorage.getItem(KEY + k); } catch { return null; } },
                set: (k, v) => { try { localStorage.setItem(KEY + k, v); } catch {} } };
 
+  // Spicetify changes two things in Spotify's own styles, whatever its settings are.
+  // 1. It gives two different grids the same name. The Home page's grid lets empty rows shrink to nothing. Under the shared name
+  //    that also hits the library, where rows out of view are empty: they collapse and the list jumps while scrolling.
+  // 2. It adds old card and grid sizes at the end, so take those out.
+  function tidyStyles() {
+    const fix = document.createElement("style"); fix.textContent = ".main-gridContainer-gridContainer:has(>[data-type=sentinel]){grid-auto-rows:1fr!important}"; (document.head || document.documentElement).append(fix);
+    let tries = 0;
+    (function look() {
+      for (const sheet of document.styleSheets) try {
+        if (!/xpui/.test(sheet.href || "")) continue;
+        const rules = sheet.cssRules, from = [...rules].findIndex(r => r.selectorText === ":where(.spicetify-topbar-button)");
+        if (from < 0) continue;
+        for (let i = rules.length - 1; i >= from; i--) sheet.deleteRule(i);
+      } catch {}
+      if (++tries < 10) setTimeout(look, 1000); // later sheets
+    })();
+  }
   // ---------- storage for cut-out records ----------
   const db = new Promise(res => {
     try {
@@ -24,14 +42,17 @@
   const load = k => store("readonly", s => s.get(k));
   const save = (k, v) => store("readwrite", s => s.put(v, k));
   const drop = k => store("readwrite", s => s.delete(k));
+  // Photos found by earlier versions, which let some wrong pictures through
+  store("readonly", s => s.getAllKeys()).then(keys => keys?.filter(k => /^(dg\d?|ca\d|pick\d?):/.test(k) && !/^((dg|ca|pick)9):/.test(k)).forEach(drop));
 
   // ---------- finding the record in a photo ----------
   // A 12" record has an outer edge and a label about a third as wide, with the same centre.
   // We look for that pair, so album covers and sleeves get rejected.
-  function findDisc(img) {
+  // width: how large to look at it. 260 is exact, less is faster. near: where a preview showed it, as fractions of the photo's width.
+  function findDisc(img, width = 260, near = null) {
     const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
-    const sc = 260 / Math.max(iw, ih), w = Math.round(iw * sc), h = Math.round(ih * sc);
-    if (Math.min(w, h) < 90) return null;
+    const sc = width / Math.max(iw, ih), w = Math.round(iw * sc), h = Math.round(ih * sc);
+    if (Math.min(w, h) < width * 0.35) return null;
     const c = document.createElement("canvas"); c.width = w; c.height = h;
     const x = c.getContext("2d", { willReadFrequently: true });
     x.imageSmoothingQuality = "high"; x.filter = "blur(0.8px)"; x.drawImage(img, 0, 0, w, h);
@@ -48,7 +69,10 @@
       const m = Math.sqrt(best); gm[j * w + i] = m; if (m) { gx[j * w + i] = bx / m; gy[j * w + i] = by / m; }
     }
     const sorted = Float32Array.from(gm).sort(), thr = Math.max(28, sorted[Math.floor(sorted.length * 0.80)]);
-    const side = Math.min(w, h), rMin = side * 0.24, rMax = side * 0.56;
+    const side = Math.min(w, h), rMin = near ? near.r * w * 0.93 : side * 0.24, rMax = near ? near.r * w * 1.07 : side * 0.56;
+    const centres = [];
+    if (near) for (const b of [-2, 0, 2]) for (const a of [-2, 0, 2]) centres.push([0, Math.round(near.x * w) + a, Math.round(near.y * w) + b]);
+    else {
     // every edge votes for the centres it could belong to
     const acc = new Float32Array(w * h);
     for (let j = 1; j < h - 1; j++) for (let i = 1; i < w - 1; i++) {
@@ -58,15 +82,18 @@
         if (a < 0 || b < 0 || a >= w || b >= h) break; acc[b * w + a] += 1 / Math.sqrt(r);
       }
     }
-    const peaks = [];
+    const votes = new Float64Array(w * h).fill(-1);
     for (let j = 4; j < h - 4; j++) for (let i = 4; i < w - 4; i++) {
       let v = 0; for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) v += acc[(j + b) * w + i + a];
-      peaks.push([v, i, j]);
+      votes[j * w + i] = v;
     }
-    peaks.sort((a, b) => b[0] - a[0]);
-    const centres = [];
-    for (const q of peaks) { if (centres.length >= 14) break;
-      if (centres.every(z => Math.hypot(z[1] - q[1], z[2] - q[2]) > 5)) centres.push(q); }
+    while (centres.length < 14) {
+      let top = -1, at = -1; for (let o = 0; o < votes.length; o++) if (votes[o] > top) { top = votes[o]; at = o; }
+      if (at < 0) break;
+      const x = at % w, y = (at - x) / w; centres.push([top, x, y]);
+      for (let b = -5; b <= 5; b++) for (let a = -5; a <= 5; a++) if (Math.hypot(a, b) <= 5 && y + b >= 0 && y + b < h && x + a >= 0 && x + a < w) votes[(y + b) * w + x + a] = -1;
+    }
+    }
     const N = 90, cos = [], sin = [];
     for (let k = 0; k < N; k++) { cos.push(Math.cos(k / N * 2 * Math.PI)); sin.push(Math.sin(k / N * 2 * Math.PI)); }
     // how much of this ellipse really lies on an edge
@@ -113,222 +140,2175 @@
   }
 
   // Cuts the record out and straightens it, keeping the label centred so it doesn't wobble
-  function cutDisc(img, d) {
+  function cutDisc(img, d, size = SIZE) {
     const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height, f = Math.min(1, 1600 / Math.max(iw, ih));
     const w = Math.round(iw * f), h = Math.round(ih * f), sc = document.createElement("canvas"); sc.width = w; sc.height = h;
     const sx = sc.getContext("2d", { willReadFrequently: true }); sx.imageSmoothingQuality = "high"; sx.drawImage(img, 0, 0, w, h);
-    const src = sx.getImageData(0, 0, w, h).data, c = document.createElement("canvas"); c.width = c.height = SIZE;
-    const x = c.getContext("2d"), out = x.createImageData(SIZE, SIZE), o = out.data, R = SIZE / 2, ct = Math.cos(d.t), st = Math.sin(d.t);
-    const A = d.a * f * 0.976, B = d.b * f * 0.976;
-    for (let j = 0; j < SIZE; j++) for (let i = 0; i < SIZE; i++) {
+    const src = sx.getImageData(0, 0, w, h).data, c = document.createElement("canvas"); c.width = c.height = size;
+    const x = c.getContext("2d"), out = x.createImageData(size, size), o = out.data, R = size / 2, ct = Math.cos(d.t), st = Math.sin(d.t);
+    const A = d.a * f * 0.976, B = d.b * f * 0.976, curve = t => [((2 - t) * t - 1) * t / 2, ((3 * t - 5) * t * t + 2) / 2, ((4 - 3 * t) * t + 1) * t / 2, (t - 1) * t * t / 2];
+    for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) {
       const u = (i + 0.5 - R) / (R - 1), v = (j + 0.5 - R) / (R - 1), r = Math.hypot(u, v); if (r > 1.004) continue;
       const m = r <= 0.33 ? 0 : Math.min(1, (r - 0.33) / 0.67), cx = (d.lx + (d.x - d.lx) * m) * f, cy = (d.ly + (d.y - d.ly) * m) * f;
       const p = A * (u * ct + v * st), q = B * (-u * st + v * ct);
       const px = Math.min(w - 1.001, Math.max(0, cx + p * ct - q * st - 0.5)), py = Math.min(h - 1.001, Math.max(0, cy + p * st + q * ct - 0.5));
-      const x0 = px | 0, y0 = py | 0, fx = px - x0, fy = py - y0, k = (y0 * w + x0) * 4, n = (j * SIZE + i) * 4;
+      const x0 = px | 0, y0 = py | 0, fx = px - x0, fy = py - y0, k = (y0 * w + x0) * 4, n = (j * size + i) * 4;
+      if (size === FULL && x0 > 0 && y0 > 0 && x0 < w - 2 && y0 < h - 2) { // sharper, for the one that is shown
+        const wx = curve(fx), wy = curve(fy);
+        for (let z = 0; z < 3; z++) { let v = 0; for (let b = 0; b < 4; b++) { const l = k + ((b - 1) * w - 1) * 4 + z; v += wy[b] * (wx[0] * src[l] + wx[1] * src[l + 4] + wx[2] * src[l + 8] + wx[3] * src[l + 12]); } o[n + z] = v; }
+      } else
       for (let z = 0; z < 3; z++) o[n + z] = (src[k + z] * (1 - fx) + src[k + 4 + z] * fx) * (1 - fy) + (src[k + w * 4 + z] * (1 - fx) + src[k + w * 4 + 4 + z] * fx) * fy;
       o[n + 3] = 255 * Math.min(1, Math.max(0, (1.002 - r) * R));
     }
     x.putImageData(out, 0, 0); return c;
   }
 
-  function coverDisc(img) {
-    const c = document.createElement("canvas"); c.width = c.height = SIZE;
-    const x = c.getContext("2d"), R = SIZE / 2;
-    x.fillStyle = "#121213"; x.beginPath(); x.arc(R, R, R - 1, 0, 7); x.fill();
-    for (let r = R * 0.4; r < R * 0.965; r += 2.6) {
-      x.strokeStyle = `rgba(255,255,255,${0.02 + 0.03 * Math.abs(Math.sin(r * 0.31) * Math.sin(r * 0.047))})`;
-      x.lineWidth = 1; x.beginPath(); x.arc(R, R, r, 0, 7); x.stroke();
-    }
-    x.strokeStyle = "#08080a"; x.lineWidth = 4;
-    for (const r of [0.5, 0.63, 0.78]) { x.beginPath(); x.arc(R, R, R * r, 0, 7); x.stroke(); }
-    const l = R * 0.345; x.save(); x.beginPath(); x.arc(R, R, l, 0, 7); x.clip();
-    if (img) { const s = Math.max(2 * l / img.width, 2 * l / img.height); x.drawImage(img, R - img.width * s / 2, R - img.height * s / 2, img.width * s, img.height * s); }
-    else { x.fillStyle = "#c9c3b5"; x.fillRect(0, 0, SIZE, SIZE); }
-    x.restore(); x.fillStyle = "#050505"; x.beginPath(); x.arc(R, R, R * 0.022, 0, 7); x.fill();
-    return c;
-  }
-
   // ---------- Discogs ----------
   const loadImg = (src, cross) => new Promise((res, rej) => { const i = new Image(); if (cross) i.crossOrigin = "anonymous";
     i.onload = () => res(i); i.onerror = () => rej(new Error("image")); i.src = src; });
   // Reading pixels needs permission from the image server. If it says no, go through Spicetify's own proxy (image address only, never the token).
-  const photo = async u => { try { return await loadImg(u, true); } catch { return loadImg("https://cors-proxy.spicetify.app/" + u, true); } };
-  let nextCall = 0;
+  // Once a server has answered, a failure is only a hiccup. Only one that has refused three times and never answered is left to the proxy.
+  const servers = {}; // host -> answers, or minus the refusals
+  async function download(u, patience = 9000) {
+    const host = new URL(u).host, get = async a => { const r = await fetch(a, { signal: AbortSignal.timeout(patience) }); if (!r.ok) throw new Error("image"); return r.blob(); };
+    if (!(servers[host] <= -3)) try { const file = await get(u); servers[host] = Math.max(0, servers[host] || 0) + 1; return file; }
+    catch (e) { if (e.message === "image") throw e; if (e.name !== "TimeoutError" && !(servers[host] > 0)) servers[host] = (servers[host] || 0) - 1; }
+    return get("https://cors-proxy.spicetify.app/" + u);
+  }
+
+  // ---------- judging photos, away from Spotify's own thread so nothing stutters ----------
+  // Pictures with a circle somewhere in them can pass findDisc. A record can also be told by what is on it.
+  // Around the middle of vinyl nothing changes quickly, as grooves run in circles. Faces, hands and lettering do.
+  // Returns how much of that ring changes quickly: up to 0.18 on real records, 0.23 and more on cut-out artwork.
+  function busyness(cut, size) {
+    const c = new OffscreenCanvas(size, size), x = c.getContext("2d", { willReadFrequently: true }), u = size / 900; x.filter = `blur(${3 * u}px)`; x.drawImage(cut, 0, 0);
+    const o = x.getImageData(0, 0, size, size).data, n = 120, R = size / 2; let busy = 0, all = 0;
+    for (let r = 200; r < 415; r += 6) { const ring = []; for (let k = 0; k < n; k++) { const a = k / n * 2 * Math.PI; ring.push((Math.round(R + r * u * Math.sin(a)) * size + Math.round(R + r * u * Math.cos(a))) * 4); }
+      for (let k = 2; k < n; k++, all++) { const a = ring[k], b = ring[k - 2]; if (Math.max(Math.abs(o[a] - o[b]), Math.abs(o[a + 1] - o[b + 1]), Math.abs(o[a + 2] - o[b + 2])) > 22) busy++; } }
+    return busy / all;
+  }
+  // The spindle hole is 7 mm wide: 2.4% of a 12" record. On a photo of only the paper label it is 7%, and artwork has none.
+  function hasHole(o, size, label = true) {
+    const n = 36, at = (x, y, r, a, z) => o[(Math.round(y + r * Math.sin(a)) * size + Math.round(x + r * Math.cos(a))) * 4 + z], u = size / 900;
+    const ring = (from, to, off = 20) => { let best = 0;
+      for (let dy = -off; dy <= off; dy += 4) for (let dx = -off; dx <= off; dx += 4) for (let r = from; r <= to; r++) for (let z = 0; z < 3; z++) {
+        const step = []; for (let k = 0; k < n; k++) { const a = k / n * 2 * Math.PI, x = size / 2 + dx * u, y = size / 2 + dy * u; step.push(at(x, y, (r + 2) * u, a, z) - at(x, y, (r - 2) * u, a, z)); }
+        // an edge nearly all the way around, in the same direction
+        step.sort((a, b) => a - b); best = Math.max(best, step[7], -step[n - 8]);
+      } return best; };
+    // Without a label only the hole tells whether the cut is straight: off the middle, the photo was taken at an angle
+    if (!label) return ring(5, 16, 8) >= 20;
+    const hole = ring(5, 16); if (hole < 9) return false;
+    const wide = ring(28, 42); return !(wide > 16 && wide > hole);
+  }
+  // Paper labels have print on them. The clear hub of a CD, which can look like a label too, is one even color.
+  function printed(o, size) {
+    let n = 0, sum = 0, sq = 0;
+    for (let r = 0.08; r < 0.27; r += 0.01) for (let k = 0; k < 90; k++) { const a = k / 45 * Math.PI, i = (Math.round(size / 2 * (1 + r * Math.sin(a))) * size + Math.round(size / 2 * (1 + r * Math.cos(a)))) * 4, v = 0.3 * o[i] + 0.59 * o[i + 1] + 0.11 * o[i + 2]; n++; sum += v; sq += v * v; }
+    return Math.sqrt(Math.max(0, sq / n - (sum / n) ** 2)) > 7;
+  }
+  // d: what findDisc found, hole: whether the cut-out shows one. When in doubt it is no, as a wrong picture is worse than none.
+  function isRecord(d, busy, hole, picture, print, centered) {
+    if (!hole) return !!print && d.ok && d.outer >= 0.85 && d.inner >= 0.9 && busy < 0.12; // a dark hole in a dark label can't be seen
+    return (d.ok && d.outer >= 0.85 && busy < 0.2) // quiet vinyl around a label
+      || (d.outer >= 0.84 && d.inner >= 0.9) // splatter: busy, but with a sharp edge and a sharp label
+      || (picture && d.outer >= 0.97 && centered); // a picture disc has no label, so only where the release says it is one
+  }
+  // The record as it is shown: larger than the one that was judged, and otherwise left as the photo is.
+  // Stronger corrections (glare, local contrast, color, more sharpening) were tried and looked artificial, with halos and grain.
+  function finish(img, d, px) {
+    const size = FULL, c = cutDisc(img, d, size), x = c.getContext("2d"), im = x.getImageData(0, 0, size, size), o = im.data, luma = k => 0.3 * o[k] + 0.59 * o[k + 1] + 0.11 * o[k + 2];
+    // The softness that enlarging adds, taken back a little
+    const soft = new OffscreenCanvas(size, size), y = soft.getContext("2d", { willReadFrequently: true }); y.filter = `blur(${Math.max(0.8, size / px * 0.8)}px)`; y.drawImage(c, 0, 0);
+    const b = y.getImageData(0, 0, size, size).data, bars = new Uint32Array(256); let n = 0;
+    for (let k = 0; k < o.length; k += 4) if (o[k + 3]) { bars[luma(k) | 0]++; n++; }
+    // A flat photo gets slightly deeper blacks and lighter whites, the same for every pixel
+    const at = q => { let t = 0; for (let v = 0; v < 256; v++) if ((t += bars[v]) >= n * q) return v; return 255; };
+    const low = at(0.01), high = at(0.99), dark = Math.min(14, Math.max(0, low - 14) * 0.5), gain = Math.min(1.1, Math.max(1, 240 / Math.max(1, high - dark)));
+    for (let k = 0; k < o.length; k += 4) if (o[k + 3]) {
+      const e = b[k + 3] === 255 ? Math.max(-10, Math.min(10, 0.35 * (luma(k) - 0.3 * b[k] - 0.59 * b[k + 1] - 0.11 * b[k + 2]))) : 0;
+      for (let z = 0; z < 3; z++) o[k + z] = (o[k + z] + e - dark) * gain;
+    }
+    x.putImageData(im, 0, 0);
+    const out = new OffscreenCanvas(size, size); out.getContext("2d").putImageData(im, 0, 0); return out;
+  }
+  // A quick look at a small preview, to know which photos are worth loading. Not strict: null only if it can't be a record.
+  async function peek(blob, picture) {
+    const img = await createImageBitmap(blob), d = findDisc(img, 110); if (!d || d.outer < 0.6) return null;
+    const w = img.width, near = { x: d.x / w, y: d.y / w, r: (d.a + d.b) / 2 / w };
+    if (picture) return { score: d.outer * 2, near };
+    return d.inner < 0.55 ? null : { score: d.score - Math.min(0.6, 2 * busyness(cutDisc(img, d, 200), 200)), near };
+  }
+  // Runs findDisc and cutDisc on one photo. px: how wide the record is in the photo. dark: black vinyl.
+  async function examine(blob, picture, near) {
+    const size = SIZE, img = await createImageBitmap(blob), good = d => d && d.outer >= 0.84; let d = findDisc(img, 260, near); if (!good(d) && near) d = findDisc(img); if (!good(d)) throw new Error("no whole record");
+    if (!d.ok) { d.lx = d.x; d.ly = d.y; } // no label to center on
+    const c = cutDisc(img, d), x = c.getContext("2d"), px = Math.round(2 * Math.min(d.a, d.b)), im = x.getImageData(0, 0, size, size), o = im.data; const busy = busyness(c, size), hole = hasHole(o, size); if (!isRecord(d, busy, hole, picture, printed(o, size), hasHole(o, size, false))) throw new Error(hole ? "not vinyl" : "no hole");
+    let n = 0, light = 0, color = 0;
+    for (let j = 0; j < size; j += 6) for (let i = 0; i < size; i += 6) {
+      const r = Math.hypot(i - size / 2, j - size / 2) / (size / 2); if (r < 0.42 || r > 0.93) continue;
+      const k = (j * size + i) * 4, hi = Math.max(o[k], o[k + 1], o[k + 2]), lo = Math.min(o[k], o[k + 1], o[k + 2]); n++; light += (hi + lo) / 2; color += hi - lo;
+    }
+    const tiny = new OffscreenCanvas(48, 48), t = tiny.getContext("2d", { willReadFrequently: true }), seen = []; t.imageSmoothingQuality = "high"; t.drawImage(c, 0, 0, 48, 48); const q = t.getImageData(0, 0, 48, 48).data;
+    for (let j = 0; j < 48; j++) for (let i = 0; i < 48; i++) { const r = Math.hypot(i - 23.5, j - 23.5) / 24, k = (j * 48 + i) * 4; if (r < 0.92 && (picture || r > 0.4)) seen.push(q[k], q[k + 1], q[k + 2], 255); }
+    const dull = light / n < 75 && color / n < 28;
+    // How much fine detail the photo has, and how much of it is burnt out, to choose between photos of the same pressing
+    const fine = new OffscreenCanvas(size, size), y = fine.getContext("2d", { willReadFrequently: true }); y.filter = `blur(${1.5 * size / Math.min(px, size)}px)`; y.drawImage(c, 0, 0);
+    const b = y.getImageData(0, 0, size, size).data; let detail = 0, burnt = 0; n = 0;
+    for (let k = 0; k < o.length; k += 28) if (b[k + 3] === 255) { n++; detail += Math.abs(o[k + 1] - b[k + 1]); if (Math.min(o[k], o[k + 1], o[k + 2]) > 248) burnt++; }
+    const clear = 0.3 * Math.min(1, detail / n / 8) - Math.min(0.5, burnt / n);
+    const out = finish(img, d, px);
+    return { image: await out.convertToBlob({ type: "image/webp", quality: 0.94 }), score: d.score, clear, px, dark: !picture && dull, seen: Uint8ClampedArray.from(seen) };
+  }
+  // Photos wait in one line, those of the most wanted pressing first
+  const idle = [], line = []; let broken = false;
+  const slow = job => (job.small ? peek : examine)(job.blob, job.picture, job.near).then(job.done, e => job.done({ no: e.message }));
+  function hand() {
+    if (broken) return line.splice(0).forEach(slow);
+    while (idle.length && line.length) { const w = idle.pop(); w.job = line.shift(); if (!w.job.wanted()) { w.job.done(null); w.job = null; idle.push(w); continue; } w.postMessage([w.job.blob, w.job.small, w.job.picture, w.job.near]); }
+  }
+  try {
+    const code = `const SIZE=${SIZE},FULL=${FULL},document={createElement:()=>new OffscreenCanvas(1,1)};${findDisc};${cutDisc};${busyness};${hasHole};${printed};${isRecord};${finish};${peek};${examine};
+      onmessage=async({data:[blob,small,picture,near]})=>{try{postMessage(await(small?peek:examine)(blob,picture,near))}catch(e){postMessage({no:e.message})}}`;
+    const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+    for (let i = 0; i < Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 4) - 2)); i++) { const w = new Worker(url); idle.push(w);
+      w.onmessage = ({ data }) => { w.job?.done(data); w.job = null; idle.push(w); hand(); };
+      w.onerror = () => { broken = true; if (w.job) slow(w.job); w.job = null; hand(); }; }
+  } catch { broken = true; }
+  const inspect = (blob, rank, wanted, picture, near, small) => new Promise(done => { const at = line.findIndex(j => j.rank > rank); line.splice(at < 0 ? line.length : at, 0, { blob, rank, wanted, small, picture, near, done: o => { if (o?.no && !small) count(o.no); done(o?.no ? null : o); } }); hand(); });
+  const asText = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
+
+  const calls = []; // Discogs allows 60 a minute, in any rhythm
   async function discogs(path, params) {
     const token = ls.get("token"); if (!token) throw new Error("token");
-    const wait = nextCall - Date.now(); nextCall = Math.max(Date.now(), nextCall) + 1100; // stay under 60 a minute
-    if (wait > 0) await new Promise(r => setTimeout(r, wait));
+    for (;;) { while (calls.length && performance.now() - calls[0] > 61e3) calls.shift(); if (calls.length < 54) break; await new Promise(r => setTimeout(r, 500)); }
+    calls.push(performance.now());
     const r = await fetch(`https://api.discogs.com${path}?${new URLSearchParams({ ...params, token })}`);
     if (r.status === 401) throw new Error("badtoken"); if (r.status === 429) throw new Error("busy");
     if (!r.ok) throw new Error("discogs"); return r.json();
   }
   const clean = s => s.replace(/\s*[([][^)\]]*(deluxe|remaster|edition|version|expanded|anniversary|bonus|explicit|mono|stereo)[^)\]]*[)\]]/gi, "")
     .replace(/\s+-\s+(single|ep|.*remaster.*|.*edition.*)$/i, "").trim();
-  const plain = s => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s\(\d+\)/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-  async function searchDiscogs(song, alive) {
-    const album = clean(song.album);
-    const found = await discogs("/database/search", { type: "release", format: "Vinyl", artist: song.artist, release_title: album, per_page: 25 });
-    const want = plain(album), who = plain(song.artist);
-    const hits = (found.results || []).filter(r => { const t = plain(r.title || ""); return t.includes(want) && t.includes(who); })
-      .sort((a, b) => (b.community?.have || 0) - (a.community?.have || 0)).slice(0, 8);
-    const out = [];
-    for (const h of hits) {
-      if (!alive()) return null;
-      const rel = await discogs("/releases/" + h.id, {});
-      for (const im of (rel.images || []).filter(i => i.uri).slice(0, 12)) {
-        if (!alive()) return null;
-        try { const el = await photo(im.uri), d = findDisc(el);
-          if (d && d.ok) out.push({ url: cutDisc(el, d).toDataURL("image/webp", 0.9), score: d.score, link: rel.uri }); } catch {}
-      }
-      if (out.length >= 6) break;
+  const plain = s => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s\(\d+\)/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").replace(/\b(the|and)\b/g, " ").replace(/ +/g, " ").trim() || s.toLowerCase();
+  // Colored pressings come first: in the cover's colors, then the most owned. Black ones are for when no colored one has a usable photo.
+  const COLORS = /\b(graphite|red|blue|green|yellow|orange|purple|violet|pink|white|cream|ivory|bone|gold|golden|silver|bronze|copper|gr[ae]y|smoke|clear|transparent|translucent|turquoise|teal|aqua|cyan|mint|olive|lime|amber|brown|tan|beige|magenta|lavender|lilac|maroon|burgundy|crimson|coral|peach|colou?red|(multi|tri|two|three|dual)[- ]?(colou?r|tone)(ed)?|marbled?|splatter|swirl|galaxy|tie-dye|glitter|glow|smoky|opaque)\b/i;
+  const textOf = r => (r.formats || []).flatMap(f => [f.text, ...(f.descriptions || [])]).filter(Boolean).join(", ");
+  const isPicture = text => /\b(picture|pic)[ -]?dis[ck]\b|\bzoetrope\b/i.test(text || "");
+  // How special a pressing looks: 3 a picture on the whole record, 2 several colors, 1 one color with a pattern, 0 one plain color
+  const flair = text => { text = (text || "").replace(/([a-z]+ ?[/&+] ?)?[a-z]+ (labels?|sleeves?|stickers?|print|text|letter(s|ing)?|obi)\b/gi, ""); if (isPicture(text)) return 3;
+    const colors = new Set(text.toLowerCase().match(/[a-z]+/g)?.filter(w => Object.hasOwn(HUES, w)).map(w => HUES[w]));
+    if (/splatter|swirl|split|tie[ -]?dye|cornetto|starburst|sunburst|pinwheel|liquid|colou?r[ -]?in[ -]?colou?r|(tri|multi|two|three)[ -]?(colou?r|tone)|\b(quad|half)\b|butterfly|stripe|kaleidoscope/i.test(text) || (colors.size > 1 && /[/&+,]|\b(and|with|w|on|in)\b/i.test(text))) return 2;
+    return /marble|smok|galaxy|glitter|glow|cloud|nebula|haze|mist|eco[ -]?mix/i.test(text) ? 1 : 0; };
+  const isColored = r => isPicture(textOf(r)) || (r.formats || []).some(f => COLORS.test((f.text || "").replace(/\b(clear|opaque|white|gold|silver|red|blue|green|yellow|orange) (labels?|sleeves?|vinyl labels?|stamps?|stickers?|print|text|letters)\b/gi, "").replace(/[^,;/&+]*\bblack\b[^,;/&+]*/gi, m => m.replace(/\b(opaque|solid|translucent|transparent|clear|ice|glitter|smoky?|marbled?|galaxy|swirl)\b/gi, ""))));
+  // ---------- which pressing suits the cover ----------
+  // Discogs and MusicBrainz name the colors, so this needs no extra photos
+  const HUES = { red: "c4161c", crimson: "a01028", maroon: "6a1020", burgundy: "6a1028", coral: "ff7058", orange: "f07818", amber: "e89020", copper: "b06838", bronze: "a07038", brown: "6e4426", tan: "c8a070", beige: "e0cfaa", peach: "f8b890",
+    yellow: "f2d420", gold: "d0a030", golden: "d0a030", lime: "a4d820", green: "209040", olive: "707028", mint: "a0e0c0", teal: "108080", turquoise: "30c0b8", aqua: "50c8d8", cyan: "30c0e0", blue: "1c50b8", purple: "6c30a0", violet: "7838b0",
+    lavender: "b8a0e0", lilac: "c0a0d8", magenta: "d020a0", pink: "f080a8", white: "f2f2f0", cream: "f2e8cc", ivory: "f2ecd8", bone: "e6dcc4", silver: "b8bcc0", grey: "808488", gray: "808488", smoke: "707478", smoky: "707478", graphite: "505458", black: "141414" };
+  const lab = ([r, g, b]) => { // Oklab: distances there match how different two colors look
+    const [R, G, B] = [r, g, b].map(v => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    const l = Math.cbrt(0.4122 * R + 0.5363 * G + 0.0515 * B), m = Math.cbrt(0.2119 * R + 0.6807 * G + 0.1074 * B), s = Math.cbrt(0.0883 * R + 0.2817 * G + 0.63 * B);
+    return [0.2105 * l + 0.7936 * m - 0.0041 * s, 1.978 * l - 2.4286 * m + 0.4506 * s, 0.026 * l + 0.7828 * m - 0.8087 * s]; };
+  const NAMED = Object.fromEntries(Object.entries(HUES).map(([k, v]) => [k, lab([0, 2, 4].map(i => parseInt(v.slice(i, i + 2), 16)))]));
+  // Light and dark matter less than hue: photos are lit in all kinds of ways
+  const apart = (a, b) => Math.hypot(0.35 * (a[0] - b[0]), a[1] - b[1], a[2] - b[2]);
+  // An average of many shades comes out dull, so give it back some color. Grey stays grey, and pastels stay pale.
+  const vivid = ([l, a, b]) => { const c = Math.hypot(a, b), k = l > 0.8 || c < 0.03 ? 1 : Math.max(1, Math.min(1.9, 0.14 / c)); return [l, a * k, b * k]; };
+  async function coverColors(url) {
+    const img = url && await Promise.race([rvLoadArtwork(url), new Promise(r => setTimeout(r, 1500))]); if (!img) return [];
+    const c = document.createElement("canvas"); c.width = c.height = 96; const x = c.getContext("2d", { willReadFrequently: true }); x.imageSmoothingQuality = "high"; x.drawImage(img, 0, 0, 96, 96);
+    const d = x.getImageData(0, 0, 96, 96).data, main = rvMainColors(d).map(p => ({ lab: vivid(lab(p.rgb)), share: p.share }));
+    let area = 0; for (let i = 0; i < d.length; i += 4) if (Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]) > 70) area += 4 / d.length;
+    // Nearly all of it in one strong color, like brat: then the record has to have that color
+    if (main.length) return Object.assign(main, { strong: area > 0.6 && main[0].share > 0.8 });
+    const sum = [0, 0, 0]; for (let i = 0; i < d.length; i++) if (i % 4 < 3) sum[i % 4] += d[i]; // a grey cover
+    return [{ lab: lab(sum.map(v => v / (d.length / 4))), share: 1 }];
+  }
+  // 0 for a pressing in the cover's colors, 1, 2, … the further off it is. In between for "marbled" and the like.
+  // Those in the cover's colors first, and among them the most special ones
+  const taste = (text, cover) => { const far = isPicture(text) ? 0 : mismatch(text, cover); return (far > 1 ? 100 : 0) + 10 * (3 - flair(text)) + far; };
+  function mismatch(text, cover) {
+    const named = [...new Set((text || "").toLowerCase().match(/[a-z]+/g))].map(w => Object.hasOwn(NAMED, w) && NAMED[w]).filter(Boolean);
+    if (!cover.length) return 0; if (!named.length) return 1;
+    const far = n => Math.min(...cover.map(c => apart(n, c.lab) + 0.08 * (1 - c.share / cover[0].share)));
+    return Math.min(3, Math.floor(named.reduce((t, n) => t + far(n), 0) / named.length / 0.09));
+  }
+  // The same for the photo itself, as names can be missing or misleading: whether the record looks unlike the cover
+  function unlike(seen, cover) {
+    if (!cover.length) return false;
+    let own = rvMainColors(seen).map(p => ({ lab: vivid(lab(p.rgb)), share: p.share }));
+    if (!own.length) { const sum = [0, 0, 0]; for (let i = 0; i < seen.length; i++) if (i % 4 < 3) sum[i % 4] += seen[i]; own = [{ lab: lab(sum.map(v => v / (seen.length / 4))), share: 1 }]; }
+    return own.reduce((t, o) => t + o.share * Math.min(...cover.map(c => apart(o.lab, c.lab))), 0) / own.reduce((t, o) => t + o.share, 0) > 0.16;
+  }
+  const SMALL = 230; // a record this few pixels wide looks bad on screen
+  const SHARP = 400;
+  const kind = o => o.px < SMALL ? 2 : o.dark ? 1 : 0;
+  // Real pixels across the record, in steps: 3 is about the best Discogs gives, as its photos are 600 pixels at most, 4 is for the archive's
+  const size = o => Math.min(4, o.px / 150 | 0);
+  // In color before black, the cover's colors before others, sharp before soft, then the more special record, the larger photo and the most popular pressing
+  const order = (a, b) => kind(a) - kind(b) || !!a.off - !!b.off || (b.px >= SHARP) - (a.px >= SHARP) || (b.flair || 0) - (a.flair || 0) || size(b) - size(a) || a.rank - b.rank || b.score + b.px / 600 - a.score - a.px / 600;
+  // How long the steps of the last search took, for the problem report
+  let started = 0, took = [];
+  const tried = {}; // what became of the releases and photos of the last search
+  let counting = false;
+  const count = (what, n = 1) => { if (counting) tried[what] = (tried[what] || 0) + n; };
+  const step = name => { if (!took.some(t => t[0] === name)) took.push([name, Math.round(performance.now() - started) / 1000]); };
+  // The photos of a release are in order, the first side before the second. The second has to be clearly better.
+  const FIRST_SIDE = 0.2;
+  const lost = new Set(), unsure = new Set(); // releases with a photo that didn't load, and their albums
+  // The records among a release's photos. The previews are looked at first, so only one or two photos have to be loaded.
+  async function photosOf(id, rank, wanted, only) {
+    const rel = await discogs("/releases/" + id, {}), got = [], picture = isPicture(textOf(rel)); step("release");
+    let photos = (rel.images || []).slice(0, 12).map((m, n) => ({ ...m, n, score: 0 })).filter(m => m.uri && (only === undefined || m.n === only));
+    if (only === undefined) { count("releases"); count("photos", photos.length); photos = (await Promise.all(photos.map(async m => {
+      if (!m.uri150) return m;
+      let file; try { file = await download(m.uri150, 4000); } catch { return m; } // judge the photo itself
+      const o = await inspect(file, rank, wanted, picture, null, true); return o && { ...m, score: o.score, near: o.near };
+    }))).filter(Boolean).sort((a, b) => b.score - a.score || a.n - b.n);
+      // Pictures of the sleeve can look good as a preview too, so what is left out here is only what is far behind
+      for (let i = 1; i < photos.length; i++) if (photos[i].n < photos[i - 1].n && photos[i - 1].score - photos[i].score < FIRST_SIDE) [photos[i - 1], photos[i]] = [photos[i], photos[i - 1]];
+      photos = photos.slice(0, 8); }
+    step("previews checked");
+    for (let i = 0; i < photos.length && wanted(); i += 2) {
+      let enough; const good = new Promise(r => enough = r);
+      await Promise.race([good, Promise.all(photos.slice(i, i + 2).map(async m => { try {
+        let file; try { file = await download(m.uri); } catch { count("not loaded"); lost.add(rel.id); return; } step("photo loaded"); const o = await inspect(file, rank, wanted, picture, m.near); if (!o) return; step("record found");
+        got.push({ url: await asText(o.image), score: o.score + o.clear, px: o.px, dark: o.dark, seen: o.seen, rank, link: rel.uri, from: [id, m.n] });
+        if (!o.dark && o.px >= SHARP) m === photos[i] ? enough() : setTimeout(enough, 2500); // not whichever loads first, or the choice would change from day to day
+      } catch {} }))]);
+      const lead = got.find(o => o.from[1] === photos[i].n && !o.dark && o.px >= SHARP); if (lead) lead.score += 2;
+      if (got.some(o => !o.dark && o.px >= SHARP)) break;
     }
-    return out.sort((a, b) => b.score - a.score);
+    return got;
+  }
+  // "After Hours (Remixes)" is not "After Hours"
+  const OTHERS = /\b(remix(es|ed)?|instrumentals?|live|karaoke|tribute|demos?|acoustic|unplugged|sessions?)\b/g;
+  const EDITION = /^(\d+(st|nd|rd|th)?\b|anniversary|deluxe|expanded|legacy|special|limited|super|collector|remaster|edition|version|it s|oknotok|mnesia)/;
+  // "Radiohead - Kid A = キッドA" -> the names after the artist
+  const titles = t => clean((t || "").slice((t || "").indexOf(" - ") + 1).replace(/^- /, "")).split(/ [=/] /).map(plain);
+  const sameAlbum = (title, album) => (title.match(OTHERS) || []).every(w => album.includes(w));
+  // Calls onFirst as soon as the best record is known. The rest is for "Try another photo".
+  async function searchDiscogs(song, alive, art, onFirst) {
+    const album = clean(song.album);
+    const found = await discogs("/database/search", { type: "release", format: "Vinyl", artist: song.artist, release_title: album, per_page: 100 });
+    step("search"); const cover = await art, want = plain(album), who = plain(song.artist);
+    // Albums with very many pressings: ask for the picture discs by name, or they may be on a later page
+    const more = found.pagination?.items > 100 ? await discogs("/database/search", { type: "release", format: "Picture Disc", artist: song.artist, release_title: album, per_page: 25 }).catch(() => null) : null;
+    const seen = new Set(), named = [...(more?.results || []), ...(found.results || [])].filter(r => !seen.has(r.id) && seen.add(r.id)).filter(r => { const t = plain(r.title || ""); return t.includes(want) && t.includes(who) && sameAlbum(t, want + " " + who); });
+    // The album itself, then its other editions. A longer title can be another album, so that is only for when there is nothing else.
+    const itself = r => titles(r.title).includes(want), edition = r => titles(r.title).some(t => t.startsWith(want + " ") && EDITION.test(t.slice(want.length + 1)));
+    const near = named.filter(r => itself(r) || edition(r)), all = (near.length ? near : named)
+      .sort((a, b) => (b.community?.have || 0) - (a.community?.have || 0));
+    // Bootlegs often carry other pictures than the album's
+    const official = r => !/unofficial|test pressing|white label|\b7"|interview/i.test(textOf(r));
+    const special = all.filter(r => isColored(r) && official(r) && (itself(r) || !isPicture(textOf(r)))).map(r => ({ r, at: taste(textOf(r), cover) + (itself(r) ? 0 : 50) })).sort((a, b) => a.at - b.at).map(o => o.r);
+    const colored = special.slice(0, 7), hits = [...colored, ...all.filter(r => !isColored(r) && official(r)).slice(0, 14),
+      // Unofficial ones in color at least carry the album's name
+      ...all.filter(r => isColored(r) && !isPicture(textOf(r)) && /unofficial/i.test(textOf(r)) && itself(r)).slice(0, 4)];
+    for (const r of hits) lost.delete(r.id);
+    const results = hits.map(() => null); let first = null, next = 0;
+    const best = () => {
+      for (let i = 0; i < hits.length; i++) { const r = results[i]; if (!r) return null;
+        if (i === colored.length) { const o = results.slice(0, i).flat().filter(o => kind(o) === 0).sort(order)[0]; if (o) return o; } // in color, but not the cover's
+        const o = r[0]; if (o && (i < colored.length ? kind(o) === 0 && !o.off : kind(o) <= 1)) return o; }
+      return results.flat().sort(order)[0] || null;
+    };
+    let hurry = 0; // once a good one is known, more popular ones get a moment to catch up
+    const settleSoon = o => { if (!first && !hurry && kind(o) === 0 && !o.off && o.px >= SHARP) hurry = setTimeout(() => { if (!first && alive()) { first = results.flat().filter(Boolean).sort(order)[0]; onFirst([first]); } }, 1000); };
+    const check = async i => {
+      const special = isColored(hits[i]) ? flair(textOf(hits[i])) : -1, larger = () => first && size(first) < 3 && special >= first.flair;
+      if (first && !larger()) return;
+      if (i >= colored.length + 4 && results.some(r => r?.length)) { results[i] = []; if (!first && (first = best()) && alive()) onFirst([first]); return; } // the rest is only for albums without any
+      const photos = await photosOf(hits[i].id, i, () => alive() && (!first || i <= first.rank || larger())); for (const o of photos) { o.flair = special; o.far = taste(textOf(hits[i]), cover) % 10; o.off = unlike(o.seen, cover); delete o.seen; } results[i] = photos.sort(order);
+      if (!first && (first = best()) && alive()) onFirst([first]);
+      if (photos[0]) settleSoon(photos[0]);
+    };
+    // Four releases at a time. Once a record is found, only those that may have a larger photo of one as special
+    await Promise.all([1, 2, 3, 4].map(async () => { while (alive() && next < hits.length) await check(next++); }));
+    clearTimeout(hurry);
+    if (!alive()) return null;
+    hits.some(r => lost.has(r.id)) ? unsure.add(song.id) : unsure.delete(song.id);
+    return first ? [first, ...results.flat().filter(o => o && o !== first).sort(order)].slice(0, 8) : [];
+  }
+  // A larger photo of a record that is as special and about as close to the cover's colors. The first one gives way to it, once.
+  const larger = (first, others) => others.filter(o => kind(o) === 0 && !!o.off <= !!first.off && (o.flair || 0) >= (first.flair || 0) && (o.far || 0) <= (first.far || 0) + 1 && size(o) > size(first) && o.px > first.px * 1.2).sort(order)[0];
+  // ---------- Cover Art Archive ----------
+  // Needs no token. MusicBrainz knows the pressings, the archive has their photos, often sharper than those on Discogs.
+  // It doesn't say how popular a pressing is, so its photos rank after the Discogs ones that are as good.
+  const archived = async (o, rank, file, picture) => ({ url: await asText(o.image), score: o.score + o.clear, px: o.px, dark: o.dark, seen: o.seen, rank, archive: true, from: ["archive", file, picture] });
+  const unanswered = new Set(); // albums it was too busy for: look again next time instead of settling on a smaller photo
+  async function searchArchive(song, alive, art, onPhoto) {
+    const quote = t => `"${t.replace(/[\\"]/g, "\\$&")}"`, album = clean(song.album);
+    const query = new URLSearchParams({ query: `release:${quote(album)} AND artist:${quote(song.artist)} AND format:*Vinyl`, fmt: "json", limit: 50 });
+    let found = null;
+    // One request a second at most, and it answers 503 when it is busy
+    for (let i = 0; i < 9 && !found && alive(); i++) {
+      if (i) await new Promise(r => setTimeout(r, 1000 + 300 * i));
+      const r = await fetch("https://musicbrainz.org/ws/2/release?" + query, { signal: AbortSignal.timeout(9000) }).catch(() => null);
+      if (r?.ok) found = await r.json(); else if (r && r.status < 500) return;
+    }
+    if (!found) { unanswered.add(song.id); return; }
+    unanswered.delete(song.id);
+    const tint = r => isColored({ formats: [{ text: r.disambiguation }] });
+    const cover = await art, off = r => tint(r) ? taste(r.disambiguation, cover) : 99;
+    const hits = (found?.releases || []).filter(r => { const t = plain(r.title || ""); return t.includes(plain(album)) && sameAlbum(t + " " + plain((r.disambiguation || "") + " " + (r["release-group"]?.title || "")), plain(album)); }).sort((a, b) => off(a) - off(b)).slice(0, 16);
+    await Promise.all(hits.map(async (r, i) => {
+      try {
+        const base = `https://archive.org/cors/mbid-${r.id}/`, a = await fetch(base + "index.json", { signal: AbortSignal.timeout(9000) }); if (!a.ok) return;
+        const photos = (await a.json()).images.filter(m => m.types.includes("Medium") && !m.types.some(t => t === "Front" || t === "Back")).slice(0, 4);
+        for (const m of photos) {
+          if (!alive()) return;
+          let file = `${base}mbid-${r.id}-${m.id}_thumb1200.jpg`; const photo = await download(file).catch(() => download(file = file.replace("_thumb1200", ""))); // older ones have no copy of that size
+          const o = await inspect(photo, 20 + i, alive, isPicture(r.disambiguation)); if (!o) continue;
+          onPhoto({ ...await archived(o, 20 + i, file, isPicture(r.disambiguation)), seen: undefined, off: unlike(o.seen, cover), flair: tint(r) ? flair(r.disambiguation) : 0, far: tint(r) ? off(r) % 10 : 3 });
+          if (!o.dark && o.px > SHARP) return; // the other side looks the same
+        }
+      } catch {}
+    }));
+  }
+  // Asks both at once. Discogs goes first, because it knows the popular pressings. The archive steps in when
+  // Discogs has no sharp photo in color, or nothing at all.
+  const PATIENCE = 5000;
+  async function search(song, alive, onFirst) {
+    // Six hours later the photo has to be fetched again, but not looked for again: an album keeps its photo. One picked by hand comes first.
+    const pick = await load("mine:" + song.id) || ls.get("token") && await load("pick9:" + song.id);
+    if (pick?.[0] === "archive") { try { const o = await inspect(await download(pick[1]), 0, alive, pick[2]); if (o) { const again = [await archived(o, 0, ...pick.slice(1))]; onFirst(again); return again; } } catch {} }
+    else if (pick && ls.get("token")) {
+      const again = await photosOf(pick[0], 0, alive, pick[1]).catch(() => []);
+      if (again.length) { onFirst(again); const others = await photosOf(pick[0], 0, alive).catch(() => []); return [...again, ...others.filter(o => o.from[1] !== pick[1])]; }
+    }
+    const list = await searchBoth(song, alive, onFirst), top = list?.[0];
+    if (top && ls.get("token") && (size(top) === 4 || !unanswered.has(song.id)) && kind(top) === 0 && !top.off && top.px >= SHARP) save("pick9:" + song.id, top.from);
+    return list;
+  }
+  async function searchBoth(song, alive, onFirst) {
+    const extra = []; let first = null, waiting = !ls.get("token"), own = [], error = null, enough; const found = new Promise(r => enough = r);
+    const good = o => o && kind(o) === 0 && !o.off && o.px >= SHARP;
+    const show = o => { if (!first && o && alive()) { first = o; onFirst([o]); enough(); } };
+    const art = coverColors(song.art).catch(() => []);
+    const archive = searchArchive(song, alive, art, o => { extra.push(o); if (waiting && good(o)) show(o); }).catch(() => {});
+    if (!waiting) {
+      try { own = await searchDiscogs(song, alive, art, ([o]) => { if (good(o)) show(o); }) || []; } catch (e) { error = e; if (e.message === "badtoken") throw e; }
+      waiting = true;
+      if (!first) show(extra.filter(good).sort(order)[0]);
+    }
+    if (!first) await Promise.race([archive, found, new Promise(r => setTimeout(r, own.length ? PATIENCE : 30e3))]);
+    show([own[0], ...extra].filter(Boolean).sort(order)[0]);
+    if (!first && error) throw error;
+    if (!alive()) return null;
+    await archive;
+    const rest = [...own, ...extra].filter(o => o !== first).sort(order), top = first && larger(first, rest);
+    return first ? [...(top ? [top] : []), first, ...rest.filter(o => o !== top)].slice(0, 8) : [];
+  }
+  // One search per album, shared by the song that plays and the look ahead
+  const searches = new Map();
+  // Nothing was found, but not everything answered: that is no reason to remember that there is no photo
+  const doubtful = s => unanswered.has(s.id) || unsure.has(s.id);
+  const keptAs = id => (ls.get("token") ? "dg9:" : "ca9:") + id;
+  function lookUp(s) {
+    let q = searches.get(s.id); if (q) return q;
+    q = { stop: false }; searches.set(s.id, q);
+    q.first = new Promise(res => { q.all = search(s, () => !q.stop, res).then(list => { if (list && (list.length || !doubtful(s))) save(keptAs(s.id), { at: Date.now(), list }); return list; }).finally(() => { res(null); if (searches.get(s.id) === q) searches.delete(s.id); }); });
+    q.all.catch(() => {});
+    return q;
+  }
+  // Finds the record of the next album in the queue, so it is there when its song starts
+  async function lookAhead() {
+    if (!song || searches.size) return;
+    const next = (S.Queue?.nextTracks || []).slice(0, 10).map(t => asSong(t.contextTrack || t)).find(s => s && s.album && s.artist && s.id !== song.id);
+    if (!next || await load("own:" + next.id)) return; const kept = await load(keptAs(next.id));
+    if ((!kept || Date.now() - kept.at > SIX_HOURS / 2) && !searches.size) lookUp(next);
   }
 
-  // ---------- screen ----------
-  const css = document.createElement("style");
-  css.textContent = `
-  #rv{position:fixed;inset:0;z-index:9999;display:none;background:#1b1a18;color:#f2efe9;font-family:inherit;overflow:hidden;user-select:none}
-  #rv.on{display:block}
-  #rv .deck{position:absolute;left:50%;top:46%;width:min(74vh,66vw);aspect-ratio:1;transform:translate(-54%,-50%)}
-  #rv .disc{position:absolute;inset:0;width:100%;height:100%;border-radius:50%;cursor:pointer;will-change:transform}
-  #rv .shade{position:absolute;inset:0;border-radius:50%;box-shadow:0 2.5vh 5vh rgba(0,0,0,.55);pointer-events:none}
-  #rv svg.arm{position:absolute;left:-10%;top:-10%;width:150%;height:120%;overflow:visible;pointer-events:none;filter:drop-shadow(0 10px 7px rgba(0,0,0,.45))}
-  #rv .info{position:absolute;left:32px;bottom:28px;max-width:46vw}
-  #rv .song{font-size:26px;font-weight:700;line-height:1.2}
-  #rv .who{font-size:16px;opacity:.75;margin-top:2px}
-  #rv .from{font-size:13px;opacity:.7;margin-top:10px} #rv .from a{color:inherit;text-decoration:underline}
-  #rv .btns{position:absolute;right:32px;bottom:28px;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;max-width:46vw}
-  #rv button{font:inherit;font-size:14px;font-weight:600;color:#f2efe9;background:rgba(255,255,255,.11);border:0;border-radius:6px;padding:9px 14px;cursor:pointer}
-  #rv button:hover{background:rgba(255,255,255,.2)} #rv button:focus-visible,#rv input:focus-visible{outline:2px solid #f2efe9;outline-offset:2px}
-  #rv button[hidden]{display:none}
-  #rv .x{position:absolute;right:32px;top:24px}
-  #rv.drop::after{content:"Drop a photo of the record";position:absolute;inset:16px;border:2px dashed #f2efe9;border-radius:10px;display:grid;place-items:center;font-size:24px;font-weight:700;background:rgba(0,0,0,.6)}
-  #rv form{position:absolute;right:32px;bottom:82px;width:min(360px,80vw);background:#2b2926;border-radius:8px;padding:18px;display:none;font-size:14px;line-height:1.5}
-  #rv form.on{display:block} #rv form a{color:inherit}
-  #rv input[type=password]{width:100%;box-sizing:border-box;margin:10px 0;padding:9px;border-radius:5px;border:1px solid #6d6860;background:#1b1a18;color:inherit;font:inherit}
-  .rv-mini{position:absolute!important;inset:0;width:100%;height:100%;border-radius:50%;z-index:3;pointer-events:none}
-  .rv-host{position:relative} .rv-host img{opacity:0!important}
-  @media(max-width:760px){#rv .deck{width:78vw;top:38%;transform:translate(-56%,-50%)}#rv .info{left:18px;right:18px;max-width:none;bottom:112px}#rv .btns{left:18px;right:18px;max-width:none;bottom:18px;justify-content:flex-start;gap:6px}#rv button{padding:8px 10px;font-size:13px}#rv .song{font-size:21px}#rv .x{right:18px;top:16px}#rv form{right:18px;bottom:130px}}`;
-  document.head.append(css);
-  const root = document.createElement("div"); root.id = "rv";
-  root.innerHTML = `<div class="deck"><div class="shade"></div><canvas class="disc" width="${SIZE}" height="${SIZE}" role="button" aria-label="Play or pause"></canvas>
-    <svg class="arm" viewBox="-120 -120 1500 1200"><g class="g">
-      <rect x="-15" y="-104" width="30" height="62" rx="5" fill="#8d8a85"/><path d="M0 -50V610" stroke="#d8d6d2" stroke-width="11" stroke-linecap="round"/><path d="M-3 -40V600" stroke="#fff" stroke-width="2.5" opacity=".7"/>
-      <path d="M-13 590h26l6 74q0 10-10 10h-18q-10 0-10-10z" fill="#2a2927"/><path d="M0 674v8" stroke="#eee" stroke-width="3"/></g>
-      <g class="base"><circle r="52" fill="#3a3835"/><circle r="34" fill="#a9a6a0"/><circle r="17" fill="#d8d6d2"/></g></svg></div>
-    <div class="info"><div class="song"></div><div class="who"></div><div class="from"></div></div>
-    <form><b>Connect Discogs</b><br>Paste a free token from <a href="https://www.discogs.com/settings/developers">your Discogs developer settings</a>. It stays on this computer.
-      <input type="password" autocomplete="off" aria-label="Discogs token"><button type="submit">Save token</button>
-      <p style="opacity:.7;font-size:12px;margin:12px 0 0">This application uses Discogs' API but is not affiliated with, sponsored or endorsed by Discogs.</p></form>
-    <div class="btns"><button data-a="next" hidden>Try another photo</button><button data-a="own">Use my own photo</button><button data-a="reset" hidden>Remove my photo</button><button data-a="crackle">Crackle off</button><button data-a="token">Discogs</button></div>
-    <button class="x" data-a="close">Close</button><input type="file" accept="image/*" hidden>`;
-  document.body.append(root);
-  const $ = s => root.querySelector(s), disc = $(".disc"), dctx = disc.getContext("2d"), file = $("input[type=file]"), form = $("form");
-  const arm = $(".g"), PIV = { x: 1085, y: 90 }, LEN = 682; // record is 900 wide, centre 450,450
-  $(".base").setAttribute("transform", `translate(${PIV.x} ${PIV.y})`);
+  // ---------- a makeshift record, for albums without a photo of a real one ----------
+  // Designed from the album's own cover and drawn at full size, so it is always sharp. The menu says that it is made up.
+  // Runs in a worker, so it only uses what it is given.
 
-  let song = null, choices = [], pick = 0, note = "", job = 0, mini = null;
-  const readSong = () => { const t = S.Player.data?.item || S.Player.data?.track; if (!t) return null; const m = t.metadata || {};
+  /* The cover's colors by area, and how busy it is. */
+  function readCover(cover) {
+    const n = 72, c = new OffscreenCanvas(n, n), x = c.getContext("2d", { willReadFrequently: true });
+    x.imageSmoothingQuality = "high"; x.drawImage(cover, 0, 0, n, n);
+    const d = x.getImageData(0, 0, n, n).data, px = [];
+    for (let i = 0; i < d.length; i += 4) px.push([d[i], d[i + 1], d[i + 2]]);
+    const gap = (a, b) => Math.hypot((a[0] - b[0]) * 0.6, (a[1] - b[1]) * 0.8, (a[2] - b[2]) * 0.5);
+    // Six groups of similar pixels, each started as far as possible from the others
+    const mid = [px[(n * n) >> 1]];
+    while (mid.length < 6) { let far = -1, at = null; for (const p of px) { const g = Math.min(...mid.map(m => gap(m, p))); if (g > far) { far = g; at = p; } } mid.push(at); }
+    let groups = [];
+    for (let round = 0; round < 8; round++) {
+      groups = mid.map(() => [0, 0, 0, 0]);
+      for (const p of px) { let best = 0, g = 1e9; mid.forEach((m, k) => { const v = gap(m, p); if (v < g) { g = v; best = k; } }); const s = groups[best]; s[0] += p[0]; s[1] += p[1]; s[2] += p[2]; s[3]++; }
+      groups.forEach((s, k) => { if (s[3]) mid[k] = [s[0] / s[3], s[1] / s[3], s[2] / s[3]]; });
+    }
+    let edges = 0; for (let j = 1; j < n; j++) for (let i = 1; i < n; i++) if (gap(px[j * n + i], px[j * n + i - 1]) + gap(px[j * n + i], px[(j - 1) * n + i]) > 45) edges++;
+    const spread = c => Math.max(...c) - Math.min(...c), light = c => 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+    const found = mid.map((rgb, k) => ({ rgb, area: groups[k][3] / px.length })).filter(c => c.area > 0.012);
+    // The vinyl itself: the color that stands out most for the area it covers
+    const base = [...found].sort((a, b) => (spread(b.rgb) + 0.25 * light(b.rgb) + 12) * b.area ** 0.45 - (spread(a.rgb) + 0.25 * light(a.rgb) + 12) * a.area ** 0.45)[0].rgb;
+    const inks = []; // up to three more, each different from all before
+    const rest = found.map(c => c.rgb).filter(c => c !== base);
+    while (inks.length < 3 && rest.length) {
+      rest.sort((a, b) => Math.min(...[base, ...inks].map(c => gap(c, b))) - Math.min(...[base, ...inks].map(c => gap(c, a))));
+      const next = rest.shift(); if (Math.min(...[base, ...inks].map(c => gap(c, next))) < 22) break; inks.push(next);
+    }
+    // A cover in a single color: a lighter and a darker shade of it
+    if (!inks.length) inks.push(light(base) > 110 ? base.map(v => v * 0.35) : base.map(v => 255 - (255 - v) * 0.35));
+    const pigment = c => { const y = light(c), s = spread(c) < 14 ? 1 : 1.18; return c.map(v => Math.min(250, Math.max(10, y + (v - y) * s))); };
+    return { base: pigment(base), inks: inks.map(pigment), busy: edges / px.length };
+  }
+
+  function pressCover(cover, look, design, seed, size) {
+    const c = new OffscreenCanvas(size, size), x = c.getContext("2d", { willReadFrequently: true }), R = size / 2, { base, inks } = look;
+    let state = seed >>> 0 || 1; const rnd = () => { state = Math.imul(state ^ (state >>> 15), state | 1); state ^= state + Math.imul(state ^ (state >>> 7), state | 61); return ((state ^= state >>> 14) >>> 0) / 4294967296; };
+    const css = (p, a = 1) => `rgb(${p.map(v => Math.round(v)).join(" ")} / ${a})`, light = p => 0.3 * p[0] + 0.59 * p[1] + 0.11 * p[2];
+    // Smooth noise
+    const P = new Uint8Array(512), G = new Float32Array(256); for (let i = 0; i < 256; i++) { P[i] = i; G[i] = rnd(); }
+    for (let i = 255; i > 0; i--) { const j = rnd() * (i + 1) | 0; [P[i], P[j]] = [P[j], P[i]]; } for (let i = 0; i < 256; i++) P[i + 256] = P[i];
+    const noise = (a, b) => { const i = Math.floor(a), j = Math.floor(b); let u = a - i, v = b - j; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v); const m = i & 255, k = j & 255, q = P[m], w = P[m + 1];
+      return (G[P[q + k]] * (1 - u) + G[P[w + k]] * u) * (1 - v) + (G[P[q + k + 1]] * (1 - u) + G[P[w + k + 1]] * u) * v; };
+    const fbm = (a, b, n) => { let s = 0, w = 0.5, t = 0; for (let k = 0; k < n; k++) { s += w * noise(a, b); t += w; a = a * 2.03 + 17.1; b = b * 2.03 + 9.7; w *= 0.5; } return s / t; };
+    const step = (a, b, v) => { v = Math.min(1, Math.max(0, (v - a) / (b - a))); return v * v * (3 - 2 * v); };
+
+    if (design === "picture disc") { x.imageSmoothingQuality = "high"; x.drawImage(cover, 0, 0, size, size); }
+    else if (design === "splatter") {
+      x.fillStyle = css(base); x.fillRect(0, 0, size, size);
+      // Pellets melt in the press and are pushed outwards, so the drops become streaks towards the edge
+      inks.forEach((ink, k) => {
+        const many = [230, 150, 90][k];
+        for (let i = 0; i < many; i++) {
+          const a = rnd() * 2 * Math.PI, far = 0.3 + 0.72 * Math.sqrt(rnd()), big = rnd() ** 3.2, wide = R * (0.0035 + 0.02 * big), long = wide * (1.4 + 7 * rnd() * far * far);
+          x.save(); x.translate(R, R); x.rotate(a); x.fillStyle = css(ink, 0.82 + 0.18 * rnd()); x.beginPath();
+          const at = R * far, m = 14, up = [], down = []; // a drop with an uneven outline, thick in front and thin behind
+          for (let s = 0; s <= m; s++) { const t = s / m, w = wide * Math.sin(Math.PI * t ** 0.62) * (0.75 + 0.5 * rnd()), px = at + (t - 0.5) * 2 * long; up.push([px, -w]); down.unshift([px, w]); }
+          const line = [...up, ...down]; x.moveTo((line[0][0] + line.at(-1)[0]) / 2, 0);
+          for (let s = 0; s < line.length; s++) { const q = line[s], r = line[(s + 1) % line.length]; x.quadraticCurveTo(q[0], q[1], (q[0] + r[0]) / 2, (q[1] + r[1]) / 2); }
+          x.fill();
+          for (let s = rnd() * 5 | 0; s > 0; s--) { x.beginPath(); x.arc(at + long * (1.1 + rnd() * 1.5), (rnd() - 0.5) * wide * 5, wide * (0.08 + 0.2 * rnd()), 0, 7); x.fill(); }
+          x.restore();
+        }
+      });
+    }
+    const im = x.getImageData(0, 0, size, size), o = im.data, marbled = design === "marbled", flat = design === "picture disc" ? 0.6 : 1;
+    const gaps = []; for (let r = 0.9; r > 0.46; r -= 0.075 + 0.05 * rnd()) gaps.push(r); // between the songs
+    const rings = new Float32Array(R + 2 | 0); for (let i = 0; i < rings.length; i++) rings[i] = (rnd() - 0.5) * 0.05 + (noise(i * 0.09, 3) - 0.5) * 0.07;
+    const pale = light(base) > 150;
+    for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) {
+      const dx = (i + 0.5 - R) / R, dy = (j + 0.5 - R) / R, r = Math.hypot(dx, dy), k = (j * size + i) * 4; if (r > 1.003) { o[k + 3] = 0; continue; }
+      if (r < 0.33) continue; // under the label
+      let p0 = o[k], p1 = o[k + 1], p2 = o[k + 2];
+      if (marbled) {
+        // Swirls that are dragged round and outwards by the press
+        const turn = 0.9 * (1 - r), ct = Math.cos(turn), st = Math.sin(turn), u = (dx * ct - dy * st) * 1.7 + 5, v = (dx * st + dy * ct) * 1.7 + 5;
+        const a = fbm(u, v, 4), b = fbm(u + 7.3, v + 2.9, 4), s = u + 2.6 * (a - 0.5), t = v + 2.6 * (b - 0.5);
+        const cloud = 0.88 + 0.24 * fbm(s * 1.6 + 3, t * 1.6 + 8, 4); p0 = base[0] * cloud; p1 = base[1] * cloud; p2 = base[2] * cloud;
+        for (let q = 0; q < inks.length; q++) {
+          const f = fbm(s * 1.25 + 31 * q + 11, t * 1.25 + 13 * q, 5), vein = 1 - Math.abs(2 * f - 1), body = step(0.55 + 0.04 * q, 0.7 + 0.03 * q, f);
+          const m = Math.min(0.96, 0.9 * body + 0.75 * step(0.93, 0.995, vein) * step(0.4, 0.6, fbm(s * 0.9 + 50 + q * 9, t * 0.9, 2))), ink = inks[q];
+          p0 += (ink[0] - p0) * m; p1 += (ink[1] - p1) * m; p2 += (ink[2] - p2) * m;
+        }
+      }
+      // Grooves: fine rings that catch a little light, dark lines between the songs, a smooth rim and run-out
+      const at = r * R, w = at | 0, f = at - w, grooved = step(0.385, 0.4, r) * (1 - step(0.968, 0.975, r));
+      let shade = 1 + (rings[w] * (1 - f) + rings[w + 1] * f) * grooved * flat;
+      for (const g of gaps) { const e = Math.abs(r - g) * R; if (e < 3) shade -= (0.13 - 0.043 * e) * flat; }
+      shade -= 0.1 * step(0.985, 1, r) + 0.07 * (1 - step(0, 1.6, Math.abs(r - 0.972) * R)) + 0.08 * (1 - step(0.33, 0.352, r));
+      // Light on the grooves, in two soft fans
+      const ang = Math.atan2(dy, dx), fan = Math.max(0, Math.cos(2 * (ang + 0.75))) ** 10 * grooved * (0.6 + 8 * Math.abs(rings[w])), shine = (pale ? 16 : 24) * fan * flat;
+      o[k] = p0 * shade + shine; o[k + 1] = p1 * shade + shine; o[k + 2] = p2 * shade + shine; o[k + 3] = 255 * Math.min(1, Math.max(0, (1.002 - r) * R));
+    }
+    x.putImageData(im, 0, 0);
+    if (design !== "picture disc") { // the label carries the cover
+      x.save(); x.beginPath(); x.arc(R, R, R * 0.33, 0, 7); x.clip(); x.imageSmoothingQuality = "high"; const w = R * 0.67; x.drawImage(cover, R - w / 2, R - w / 2, w, w); x.restore();
+      x.lineWidth = size / 700; x.strokeStyle = "rgb(0 0 0 / .35)"; x.beginPath(); x.arc(R, R, R * 0.33, 0, 7); x.stroke();
+    }
+    // The pressed ring around the hole, and the hole
+    x.lineWidth = size / 800; x.strokeStyle = "rgb(0 0 0 / .16)"; x.beginPath(); x.arc(R, R, R * 0.11, 0, 7); x.stroke(); x.strokeStyle = "rgb(255 255 255 / .18)"; x.beginPath(); x.arc(R, R, R * 0.1125, 0, 7); x.stroke();
+    x.fillStyle = "#0b0b0b"; x.beginPath(); x.arc(R, R, R * 0.024, 0, 7); x.fill(); x.strokeStyle = "rgb(255 255 255 / .3)"; x.stroke();
+    return c;
+  }
+
+  let presser = null;
+  function press(cover, design, seed) {
+    presser ||= new Worker(URL.createObjectURL(new Blob([`${readCover};${pressCover};
+      onmessage=async({data:{cover,design,seed,size},ports:[to]})=>{try{const c=pressCover(cover,readCover(cover),design,seed,size);to.postMessage(await c.convertToBlob({type:"image/webp",quality:.94}))}catch(e){to.postMessage(null)}}`], { type: "text/javascript" })));
+    return new Promise((res, rej) => { const { port1, port2 } = new MessageChannel(); port1.onmessage = ({ data }) => { port1.close(); data ? res(asText(data)) : rej(new Error("design")); }; presser.onerror = rej;
+      presser.postMessage({ cover, design, seed, size: FULL }, [port2]); });
+  }
+  // The three designs for an album, the one that suits it best first. The same album always gets the same ones.
+  let designed = null; // of the album that plays
+  async function designsFor(song) {
+    if (designed?.id === song.id) return designed.designs;
+    const img = song.art && await rvLoadFirst([song.art.replace("ab67616d00001e02", "ab67616d0000b273"), song.art]); // the large one if there is one
+     if (!img) return null;
+    const cover = await createImageBitmap(img), { base } = readCover(cover), seed = [...song.id].reduce((h, ch) => Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0, 2166136261);
+    // Vinyl in a dull color looks dull, so there the picture itself goes on the record
+    const dull = Math.max(...base) - Math.min(...base) < 60, colored = seed & 4 ? ["marbled", "splatter"] : ["splatter", "marbled"];
+    const designs = (dull ? ["picture disc", ...colored] : [...colored, "picture disc"]).map(made => ({ made, px: FULL, press: () => press(cover, made, seed) }));
+    designed = { id: song.id, designs }; return designs;
+  }
+  // ---------- the record on screen ----------
+  const disc = document.createElement("canvas"); disc.width = disc.height = SIZE; disc.className = "rv-disc";
+  const dctx = disc.getContext("2d"); let ui = null;
+  const tell = (msg, bad) => { try { S.showNotification(msg, !!bad); } catch {} };
+
+  let song = null, choices = [], pick = 0, note = "", job = 0, shownAt = 0, photos = 0;
+  const readSong = () => asSong(S.Player.data?.item || S.Player.data?.track);
+  const asSong = t => { if (!t) return null; const m = t.metadata || {};
     const art = m.image_xlarge_url || m.image_large_url || m.image_url || "";
     return { title: m.title || t.name || "", artist: (m.artist_name || t.artists?.[0]?.name || ""), album: m.album_title || t.album?.name || "",
       id: m.album_uri || t.album?.uri || m.album_title || "", art: art.replace("spotify:image:", "https://i.scdn.co/image/") }; };
-  const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
-  function paint(src) { dctx.clearRect(0, 0, SIZE, SIZE); dctx.drawImage(src, 0, 0, SIZE, SIZE); if (mini) mini.getContext("2d").drawImage(disc, 0, 0, mini.width, mini.height); }
-  function text() {
-    $(".song").textContent = song?.title || "Nothing playing"; $(".who").textContent = song ? `${song.artist}, ${song.album}` : "";
-    const c = choices[pick]; const link = c?.link && /^https:\/\/www\.discogs\.com\//.test(c.link) ? c.link : "https://www.discogs.com";
-    $(".from").innerHTML = c?.own ? "Your photo" : c ? `Real record. <a href="${esc(link)}">Data provided by Discogs.</a>` : esc(note);
-    $("[data-a=next]").hidden = choices.length < 2; $("[data-a=reset]").hidden = !c?.own;
+  let shown = null;
+  function paint(src) { shown = src; disc.dataset.photo = ++photos; draw(); }
+  function draw() { dctx.imageSmoothingQuality = "high"; dctx.clearRect(0, 0, disc.width, disc.height); if (shown) dctx.drawImage(shown, 0, 0, disc.width, disc.height); }
+  // As many pixels as the screen shows, so the photo is scaled once and stays sharp while turning
+  function fit(width) { const n = Math.min(FULL, Math.max(200, Math.round(width * devicePixelRatio))); if (Math.abs(n - disc.width) > 2) { disc.width = disc.height = n; draw(); } }
+  const text = () => ui?.refresh();
+  async function showChoice() { const c = choices[pick]; if (!c) return; const mine = job; c.url ||= await c.press(); const i = await loadImg(c.url); if (mine === job) { paint(i); text(); } }
+  const nothing = () => ls.get("token") ? "No photo of this record found. You can add your own." : "No photo of this record found. Adding a Discogs token finds many more, or use your own photo.";
+  const showNone = why => { note = why; text(); };
+
+  // What became of the last albums, for the problem report
+  const remember = (s, list) => { const o = list[0], line = `${s.artist} | ${s.album}: ${o ? `${o.archive ? "archive" : "Discogs"} ${o.px}px${o.dark ? " black" : ""}${o.off ? " other color" : ""}` : "no photo"} (${Object.entries(tried).map(([k, n]) => `${n} ${k}`).join(", ") || "-"})`;
+    try { ls.set("log", JSON.stringify([line, ...JSON.parse(ls.get("log") || "[]").filter(l => !l.startsWith(`${s.artist} | ${s.album}: `))].slice(0, 40))); } catch {} };
+  const again = new Set(); // albums that got a second try
+  // No real photo: a record designed from the cover, and the menu says that it is one
+  // real: photos that were found but don't suit the cover, for "Try another photo"
+  async function showMade(s, alive, real = []) {
+    note = nothing();
+    const designs = await designsFor(s).catch(() => null); if (!alive()) return;
+    if (!designs) return real.length ? showChoice() : text(); // the cover can't be read, so it stays
+    choices = [...designs, ...real]; const kept = await load("design:" + s.id); if (!alive()) return;
+    pick = Math.max(0, designs.findIndex(d => d.made === kept)); return showChoice();
   }
-  async function showChoice() { const c = choices[pick]; if (!c) return; const mine = job, i = await loadImg(c.url); if (mine === job) { paint(i); text(); } }
-  async function showCover(why) { const mine = job; note = why; let i = null; try { i = await loadImg(song.art, true); } catch { try { i = await loadImg(song.art); } catch {} }
-    if (mine === job && !choices.length) { paint(coverDisc(i)); text(); } }
 
+  // A cover in one strong color, like brat, and only records in other colors: the makeshift one suits it better, unless a photo was picked by hand
+  const offColor = async (s, list) => list.length > 0 && list.every(o => o.off || o.dark) && !!(await coverColors(s.art).catch(() => ({}))).strong && !(await load("mine:" + s.id));
+
+  let blanks = 0;
   async function update(force) {
+    if (!ui.isOn()) return;
     const s = readSong(); if (!s) { text(); return; }
     if (song && s.id === song.id && !force) { song = s; text(); return; }
-    song = s; choices = []; pick = 0; const mine = ++job, alive = () => mine === job;
+    // Spotify may tell the album a moment after the song
+    if (!s.id && blanks++ < 5) { setTimeout(update, 200); return; }
+    if (s.id) blanks = 0;
+    // The last record stays until it is known whether this one is stored, so nothing blinks
+    const clear = () => { choices = []; pick = 0; shownAt = 0; };
+    song = s; const mine = ++job, alive = () => mine === job;
+    for (const [id, q] of searches) if (id !== s.id) { q.stop = true; searches.delete(id); }
     const own = await load("own:" + s.id); if (!alive()) return;
-    if (own) { choices = [{ url: own, own: true }]; return showChoice(); }
-    const kept = await load("dg:" + s.id); if (!alive()) return;
-    if (kept && Date.now() - kept.at < SIX_HOURS) { choices = kept.list; return choices.length ? showChoice() : showCover("No photo of this record found, so here's the cover."); }
-    if (kept) drop("dg:" + s.id);
-    if (!ls.get("token")) return showCover("Connect Discogs to find the real record, or use your own photo.");
-    if (!root.classList.contains("on") && !mini) { song = null; return; } // don't search while hidden
-    await showCover("Looking for the real record…"); if (!alive()) return;
+    pick = 0;
+    if (own) { choices = [{ url: own.url || own, px: own.px, own: true }]; return showChoice(); }
+    const kept = await load(keptAs(s.id)); if (!alive()) return;
+    if (kept && Date.now() - kept.at < SIX_HOURS) { choices = kept.list; shownAt = kept.at; pick = Math.min(kept.pick || 0, Math.max(0, choices.length - 1)); lookAhead(); const real = choices, off = await offColor(s, real); if (!alive()) return; return off || !real.length ? showMade(s, alive, real) : showChoice(); }
+    clear();
+    if (kept) drop(keptAs(s.id));
+    if (!ui.isShown()) { song = null; return; } // don't search while hidden
+    showNone("Looking for the real record…");
     try {
-      const list = await searchDiscogs(s, alive); if (!alive() || !list) return;
-      choices = list; save("dg:" + s.id, { at: Date.now(), list });
-      if (list.length) showChoice(); else { note = "No photo of this record found, so here's the cover."; text(); }
+      started = performance.now(); took = []; counting = true; for (const k in tried) delete tried[k]; const q = lookUp(s), first = await q.first; step(first ? "shown" : "nothing found"); if (!alive()) return;
+      const off = first && await offColor(s, first); if (!alive()) return;
+      if (first) { choices = first; shownAt = Date.now(); off ? await showMade(s, alive, first) : showChoice(); if (!alive()) return; }
+      const list = await q.all; if (!alive() || !list) return; counting = false;
+      const now = choices[pick]?.url;
+      if (await offColor(s, list)) { if (alive()) { shownAt = Date.now(); remember(s, list); await showMade(s, alive, list); lookAhead(); } return; } if (!alive()) return;
+      choices = list; shownAt = Date.now(); remember(s, list); lookAhead();
+      if (list.length) { pick = Math.max(0, pick && list.findIndex(c => c.url === now)); if (list[pick].url === now) text(); else showChoice(); }
+      else if (doubtful(s) && !again.has(s.id)) { again.add(s.id); showNone("Some photos didn't load. Trying again in a moment."); setTimeout(() => { if (alive()) update(true); }, 20e3); }
+      else await showMade(s, alive);
     } catch (e) { if (!alive()) return;
-      note = { badtoken: "Discogs didn't accept that token. Paste a new one under Discogs.", busy: "Discogs is busy. Skip back to this song in a minute." }[e.message] || "Couldn't reach Discogs, so here's the cover."; text(); }
+      note = { badtoken: "Discogs didn't accept that token. Paste a new one under Discogs token.", busy: "Discogs is busy. Skip back to this song in a minute." }[e.message] || "Couldn't reach Discogs. Skip back to this song to try again."; if (e.message === "badtoken") tell(note, true); text(); }
   }
 
   async function useOwn(f) {
     if (!f || !song || !f.type.startsWith("image/")) return; const mine = ++job, id = song.id, url = URL.createObjectURL(f);
     try { const img = await loadImg(url), d = findDisc(img);
       if (mine !== job) return;
-      if (!d || !d.ok) { $(".from").textContent = "Couldn't find a whole record in that photo. Try one taken straight on, with the full disc showing."; return; }
-      const cut = cutDisc(img, d).toDataURL("image/webp", 0.92); choices = [{ url: cut, own: true }]; pick = 0; save("own:" + id, cut); showChoice();
-    } catch { $(".from").textContent = "Couldn't open that photo. Try a JPG or PNG."; } finally { URL.revokeObjectURL(url); }
+      if (!d || !(d.ok || d.outer >= 0.84)) { tell("Couldn't find a whole record in that picture. Use one taken straight on, with the full disc showing.", true); return; }
+      const px = Math.round(2 * Math.min(d.a, d.b)); if (px < SMALL) { tell(`That picture is too small: the record is only ${px} pixels wide. 800 or more looks sharp.`, true); return; }
+      if (!d.ok) { d.lx = d.x; d.ly = d.y; }
+      const cut = { url: await asText(await finish(img, d, px).convertToBlob({ type: "image/webp", quality: 0.94 })), px }; if (mine !== job) return;
+      choices = [{ ...cut, own: true }]; pick = 0; save("own:" + id, cut); showChoice();
+      tell(px < 600 ? `Your picture is in use. The record is ${px} pixels wide, so it may look soft in full screen.` : "Your picture is in use.");
+    } catch { tell("Couldn't open that photo. Try a JPG or PNG.", true); } finally { URL.revokeObjectURL(url); }
   }
 
+  // Discogs photos may not be shown once they are six hours old, even if the same album is still playing
+  setInterval(() => { if (choices.some(o => !o.own && !o.made) && shownAt && Date.now() - shownAt >= SIX_HOURS) update(true); }, 60e3);
+
   // ---------- motion ----------
-  let ang = 0, vel = 0, armPhi = null, last = performance.now();
-  const D = Math.hypot(PIV.x - 450, PIV.y - 450), toC = Math.atan2(450 - PIV.y, 450 - PIV.x);
-  const phiFor = r => Math.acos(Math.min(1, Math.max(-1, (D * D + LEN * LEN - r * r) / (2 * D * LEN))));
+  const SPIN = 80; // degrees a second. A real record does 200, which looks hectic at this size
+  let inHand = false; // held by the mouse
+  let flick = false; // still running on from a push
+  let owed = 0; // degrees still to turn because the arm was moved
+  let ang = 0, vel = 0, last = performance.now();
+  let running = false;
+  function run() { if (!running) { running = true; last = performance.now(); requestAnimationFrame(frame); } }
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
-    if (root.classList.contains("on") || mini) {
-      const on = S.Player.isPlaying(); vel += ((on ? 200 : 0) - vel) * (1 - Math.exp(-dt / (on ? 0.35 : 0.6))); if (!on && vel < 0.4) vel = 0; // 200 degrees a second is 33 1/3 rpm
-      ang = (ang + vel * dt) % 360; disc.style.transform = `rotate(${ang}deg)`; if (mini) mini.style.transform = `rotate(${ang}deg)`;
-      const pr = Math.min(1, Math.max(0, S.Player.getProgressPercent?.() || 0)), goal = phiFor(on ? 450 * (0.95 - 0.53 * pr) : 650);
-      armPhi = armPhi === null ? goal : armPhi + (goal - armPhi) * (1 - Math.exp(-dt / 0.28));
-      arm.setAttribute("transform", `translate(${PIV.x} ${PIV.y}) rotate(${(toC - armPhi) * 180 / Math.PI - 90})`);
-      crackle(on);
+    if (ui.isShown() && !inHand) {
+      const on = S.Player.isPlaying(); const to = on ? SPIN : 0; vel += (to - vel) * (1 - Math.exp(-dt / (flick ? 0.8 : on ? 0.35 : 0.6)));
+      if (Math.abs(vel - to) < 15) flick = false; if (!on && Math.abs(vel) < 0.4) vel = 0;
+      const step = owed * (1 - Math.exp(-dt / 0.12)); owed -= step;
+      ang = (ang + vel * dt + step) % 360; disc.style.transform = `rotate(${ang}deg)`;
     }
-    requestAnimationFrame(frame);
+    crackle(S.Player.isPlaying() && choices.length > 0);
+    if (ui.isOn()) requestAnimationFrame(frame); else running = false;
   }
 
   // soft crackle, made on the fly so there is no sound file
   let ac = null, gain = null, crackOn = ls.get("crackle") === "1";
-  function crackle(on) { if (gain) gain.gain.setTargetAtTime(crackOn && on && root.classList.contains("on") ? 0.35 : 0, ac.currentTime, 0.15); }
+  function crackle(on) { if (gain) gain.gain.setTargetAtTime(crackOn && on && ui.isShown() ? 0.35 : 0, ac.currentTime, 0.15); }
   function startCrackle() { if (ac) return; ac = new AudioContext(); const n = ac.sampleRate * 7, b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0); let lp = 0;
     for (let i = 0; i < n; i++) { lp += 0.05 * (Math.random() * 2 - 1 - lp); d[i] = lp * 0.05; }
     for (let k = 0; k < 85; k++) { const at = Math.floor(Math.random() * (n - 400)), a = Math.pow(Math.random(), 3) * 0.5 + 0.03; for (let i = 0; i < 200; i++) d[at + i] += a * Math.exp(-i / 22) * (Math.random() * 2 - 1); }
     const s = ac.createBufferSource(); s.buffer = b; s.loop = true; gain = ac.createGain(); gain.gain.value = 0; s.connect(gain).connect(ac.destination); s.start(); }
-  const crackText = () => { $("[data-a=crackle]").textContent = crackOn ? "Crackle on" : "Crackle off"; };
 
-  // ---------- record in the Now Playing panel ----------
-  function mountMini() {
-    const host = document.querySelector(".main-nowPlayingView-coverArtContainer");
-    if (host && !host.querySelector(".rv-mini")) { host.classList.add("rv-host"); mini = document.createElement("canvas"); mini.className = "rv-mini"; mini.width = mini.height = 500; host.append(mini);
-      mini.getContext("2d").drawImage(disc, 0, 0, 500, 500); update(!song); }
-    else if (!host) mini = null;
+  // ---------- Spotify's screens ----------
+/*
+ * Real Vinyl: Spotify integration.
+ *
+ * Puts a record element where Spotify shows the album cover, and leaves the
+ * rest of Spotify's UI alone. Finding, cutting and spinning the record belong
+ * to the engine passed to createRealVinylUI(); nothing here knows how they work.
+ *
+ * engine = {
+ *   element           the canvas that shows the record
+ *   grab(), turn(degrees), letGo(degrees per second)   the record in the user's hand
+ *   push(degrees)     turns the record smoothly while the arm is moved
+ *   fit(width)        the record is now this wide on the page
+ *   settings          { get(key), set(key, text) }
+ *   getState() -> { source: "discogs" | "archive" | "made" | "own" | "none", discogsUrl, note,
+ *                   canTryAnother, crackle, hasToken }
+ *   onShown()         the record came on screen
+ *   useOwnPhoto(file), removeOwnPhoto(), tryAnotherPhoto(), setCrackle(on), setToken(text)
+ * }
+ */
+const RV_SPRITES = {
+  silver: { arm: "data:image/webp;base64,UklGRvZRAABXRUJQVlA4WAoAAAAQAAAAPwEAKwYAQUxQSBElAAABEUiS5MaNohre0fP/Bw8DgNZzRP8ngL0nZMcsVdPeXIMk6Sfq2cCj4VWUcgUqZeYAa7vC4/HPDR4BioiaBJK0HQKPaEB74WhclSb+RrgKzkYT3CH2EhNvTXBpOpAmuG3qeYRLsOUJ9zzhvXhfj0fNG0g1SbJpSnIPR0R0bCZnDklxHMBt2xAH7r+0C+DUb0RMwLw2gOIDdHiBLmCRSLA5oJjTgEvxqmooBhS7Y3ujsu3NPfMia7+XKv4GMwXswn4Lf5qZAnZhfw2/ykwBu7C/mgv736yp+MMAiheUM5MBvAQ1pXtCUfGJKyJTjpqIpu7OW6NpJCmnDv9i6B4QMDXJRUzABNiD9n9xG+cTf+VVvIladZweM5SZmZmZmZmZ+ZiZmfmciW5856muAU/c6OpUrn3WRTfKKZXOive8yaqr2ZW+ckFWYsuez/e/RsQE+N7+T5Gabdu+Xb8WMjDDEAghMnGBBPcIUY4QQ+KeHO6nu7v70rkdS+equ9uf4O5+Lh7OMWwz3b/qU+aU7vpVwWJETIAnbdvbSMIk63Pjr1VqMc596GEuIZeSO8jl5ZUjnRHhHmZUIEGCBAmAH5hi9D0+iWFETIA3SZI0SXasTQkabX7cThjaCJ7kiUyqJMLHL2BmNjALmL+z/5Xgq3wNR35GxARk1P/1f3EdFouJSgFQqqE0CFox1RIApNmvEBUNPcPofPXpVdpPU3ipB4WYUkUqAVSgooLYAdQbPs0zixe9KEQe43N+rEbRPh8in/nBmlEUyshpNQmjTJDXkliFzys9+a3G1BE3lQMkPjGIQVrplIBaxFTrXMrLVPooqKNRUlsJgcLR+bYoWomwESk7FI0f697blnCUcFQjgAHyawQGiNfnJb4b6qgkomRL1YGKrkKirep4xansWKjU7HrRtTIxwfSjsL9VEJx7TUF5oakH6wAIomvuhDt5Wf9Ghg3z7xVWii+FHfUCl5Wx7ZaA/wqHEzXFttAXKyfhLmvgGcJJSxes+aQ0KZE9Ui4n7ClrSMQJwZ6a5EQnoT2UEw/2TM5zAiZrtMGp58OafQlObDovnGjPs4bGnCjYU0GqtoeQkih7QDjRFhHlxE/soeA0JXuIcGJVNR9SySLa5qRmEenjJFL2UOEEsT2gpAT2UOGEY3s4sN6EchIoe7RanCSJPTTBCXx7iHCSantAOSHYUx1ObJpUTmKyRwRONewppES+PVjlxCLKCbE9FJymnj1Y1elKTxjZIzlACR1vt8fg2yjBSGgP56nCCDPbA0KJOLKCKCiNsXKqcDIZrxxRQRjRzMzKUd8ISuP2yhG6nKykEnPSt4IoOG33rRwCpaQF69XGyuGT4ud1pdCyy4mOY8V8QEgZC1eK2TxIHb1NVwa9cICV4ITcypB/F2gt/GxMlz/N/2qIF2DX6852CBdcdVoJ1JZH9+/dsQZaMRS08sBeSjolrcCkU4rJ7yKDdi3qU+mLiUkDKtVBolgpiUQFqvFkOTPmg13fL0UKmjQ0/NSLffy7plQreCn0pk9uNJh5Z63d19dWXurpFKQ9jwmcIKmirQTCQBX8/y2BZa0M+0z9LCKBhSZZKCzUoywcNRGVhbYthOMskLAQT2UhsFBGpm0LCbIRC4GXhcJCGVmKWsjKL9FKT1LPxIT4KotLhLKXxbcJoXoW5xCCMAsjEiPLI0JVPYuBSBhm8S9EGFkaH30TQn4W10VImmQBqc7iX0GIRqaHEKgs/C8+wpbeKIv82zIaQefw0d4ndRbwKyP3jz3aNIrS+PltVY3sG49svGmbbw9hZXbmeeRV/zV5+82VpikE3TfGYuS5jYfXX5uPzcDvvzrAyH2zeueFRVULUNuuDWuYOX3jZWUDKM7OJzC2+eAJ6wPyqPslCYwORv6Qo66wcAWma/HkG0LeKq8lCBhcdZqQFoy8jCGiZtOc0enzEPPwJwlhwT0DEHTggCRdzY+0QVQ3FZJVvLcAYQeQpKp0pwxxEymmmu60QeBWKDTR5U0QWasBSXR2HEI3akKRGjsHsYNZirY8DLm1uEv5iV4UC4ao6NETXFSQfUvEzu7LEH7XduWm9GAinebK1Kh5BfF1JGCmcgkWzA0rL9F1tkE8MsPLzsOwYuV6WoIriR10WFjpHYQly88nJbrKttBzXE42jMKaxTeUGPEvxvbA1y5gpG0KFh19p0fIcN0m4QcyfAQz2iY49ztKR9sQrFp4ZY2BsFAkBmkFxlJ31S7xJ7PJ/xGFaFRwtMEHxzuZ/IQDbkpqv4VlS0EamowA0f7HPjgYuljPZyshGhP8Mqz+4Cf6HIxesR3uSIOPhO5VGIFTDhbdq9zuFp2he3nsFhy5l2tSzb207xbw3YvYMVw8dQsm9/LgmOxeIMdI3EvBLaPIvWLtFjV2L9f0yL2UYyBxr9Q1fPdSrpG6F5RjOHjKbuFp99KBW2hyr5TdAuxelLoFwb095RYg92LfLRgOHrsFsXsRuQXDwdktQOxcmtyCGM6dxm7B5F61593imdC9Fn/G5BLfd7Dqez61i5yBf/M9OPgvrrx6oEiMKGEAzzR120XLQVr7sEoFQP1HX4GL80/vKxaZmBjE+oVDnwnt8rNcPA+sAhToD+Ho9Sfx327+Ro9VSlWEaKMNBY3RE3dsohsFfM58YZVFogwIbf/6uEUmQkbwircXrBEPgdKer2+xRnmUk/C+ijWGhRN0XyVLVG8FqcGdTktcL6yo3ecDKxRHQau3ULFBfI3wgs0XPAtMPsCMf3CnEi88HdQ2nWyWLh6e5wbrx1k2LV8Ldoc3kGj+mUJP84RoeqcLftt7SS7dOAqGuypKKi1eDIppfUko9U4TjkDrmmUKT3NAc5kkik9zwXP/mr5lSFpgevV8uNy0Gmlw3QhkmZE62G7VmsuJ57XAt/q7lw1teAkwrhUvXB40WwlBujcRLwfBlZ8F77Wcr72mhW99q0wcgi2bwt6Kr3znNSG437lhQk2aPKGgYD8aG/6LQU/6hgP+tTT00b9rU9yPHWUAwCumP8mmIP16E1BdWhvjPNMxgCetVgrmDoJ/+QWMPjjJ32//gYxKgf/f/yOYlebvj35qljvA31bNGkjxlzazYABhNis1yJ8eZsEA9tEsOYQ/cWZhUPjzKz21Z7PSoF8dzD4gSZ/0hrkOf7FmVtoAHMyWNH/xWbMGDGA5Pteo337Zfy7t337xsz1/+1375/L+7SevHz05fC49kz556eea4r+Tz71u/nr9XGn+Qvpckfy58rkSgH37XLH5y8fncvNX5s91ldB3np/LL6VPp8+lFvrald6SQfBf6y0MCn+7m721LkGf7tXeWjtAHyrN3nJd/vy4txzhr9HqLS/ir17vKS16/DUaPeVfHPPXnOul4FoH/IfF3tHyBS4MUEd7xK9NDxdggrKx1BOlH1RcGKEWT4h7AQXYYXzDaTVdesmW2gGC37zhgtGpR2r1JTWQ9A1B8r/849//5d/9zT9VUkyxGLz7z3/9ZyWNhuH/15BIegIh3UVyE7EF0nkZiOMkuYgoM0lLQJ4tqomoK2sAcX+gKoCoQyVFAiE9Km8g6phJs4CQ6SJFEhFPkpaBcJF0rQPE6UneAjIFkoqI6kjeAURGqUVkV1EXEHVQVAAhYyVVE9HdpA4i5ovkJGKNqCBiX1VaRGxLA6kNRJkFHn2AuBzJHwGZXyQVEc2m0iJC/1vknUBIrFKZiFahMycRfodcg4hVIdVEYpbcRNyTpCLiCFIuIpKTjIR2j5REyBDyFxOX1EZiSCUi/SXtJGI4pBaRxyZdNxGPhdSDiN/vpJhEZE+aDyLsSJpECHUtJD5IeiPhCyjKRHy5QFqHiD2RtolYL1IjsXnSuogIG8kmos6kaiIKy0TUUUGxkJgEXE2EdqRTRMiT5EbCR5C2iRgV5CUiww466yBxgryDiDyDlIOIdJCWibg6UjIxkGYRoU8F/fKLgRAvpD8cIj4U9KNFZC6g391ItAnkbSL2g9SHCL+B9DQRx0qaIvIeSZ9BhHakZSKiIyUSgopJTxUSbQFFIzEmEJRrAcWfkFhm0Ggkjg2kMhHnqpyzRWSdG070ISI6AbeJeHyQNhLiFDReRFQn4HwSIa6AykZiOEFeIOFI4UKikII0EdGDdB0ijhmEFpHlh49MpJeJKIOCPkKyfwPFIOLxUtBDRNahgGISIUsCZSCxnaA1mDhAsZDYV5KRiH3ljA8SdXpwFEjcs3L8REKcgF8mQt+VcxIJ6UH+EpJT5ah/MHGDfmVi2370hBlUvyJxbSQjkWaQGomzAwUTjVPO2Ejou3BPIiGh4Xgx0Z4cvYzEUEBPIXlmjqeRcJ6jNZCImXNaSJaF47yRyI6jGkhopxwXErVvODGR0G/CzQ8S0ivnFBM+cXwzETLozUQ8OSoj0UfQZqKQ5kDicKDHQUJJayJRO5ATCX2C8kai8aCZSOizcFxIiFfO2EyEwNEyEtPFiTpIhMDRy0hkUgnJ04GWkbgn0HMgUQflzIBCuMWEusyJRELeH5yEwl+cmFCcHC8mQuRcy0jEneM6SKSVo7eQLI7jDiTSqJizDxLqGoyWkWi+CdZ5ISH+wugOJLQtnEchISvIzcScOBFMeFIxkSbOWGZi57gPEtfMOVtIlq8cLyOhQTFaQrJ5bzhtJNRnTg4kZLk4y0w8lZPBxHpw7mRiWTkZTJTAicXEPnHUTEhUTFLxVbDnyUQODSaWkZB3xZwtJueKcZuJ8cKcvpB49BnjFpJ1jRjFjYScM6cGE+UETSb2ljOLCV05WkyUMTMuJqT7GXM1FG1hYpmJvjJni8m5MC4z4W9GdTGh9nD2NxPcz8lkAjl6BRNLWzkeTKj1ihk3FB0NZjYTXunCjIeRSKMbo/sgAbowscSkShi1mcAFOkzwylnBhFbMWRcTGDDubyZSh1EnFJ6Tkwm/cyqZUMuJBYVTjAzFFDH5gKLNGC8oIkcvKELEuM3EETCnoMgTxl8XE+orRUNM1k6wy0xo/8BkMFFHxfRi4vG6MDGYqEvlTCZkPjFqKPyG8YIiHpiLimPFREGRBow+wcQ1cqaYrIHzhOJ+r5i4mKgjZwcT0t2YLCj8gakbir5gVFCcATMHFPHEjIai7Bj9NBP5ifHjMJEcRttMNBw3FPmF0ddhQp4FUwOKQ7BpKPodUzcU04m5BeUZMVlQhBVjKtLCaTNRR9Bh4nKYscVk7pXip5loOsHuw4T2iikzIWPGTEEZC2YnFHPCjAnFdmKWoFwdJgsK8Zg7oThHjBsK5VxUVI4XFPLMlNNUzDclNhXDRTltKKZC8RaU80FRDSjOBdMBha4cQZlGzCwoyoQZE4o8KyUKCvmvhqKG4hEKJaioc6VcCwpxJ8VtKGbFfA4U60pRCMo9YF4BxekxPaAonBKVrlJGQFGeD8pKKLS7KF5QyPRGiUlFnynjQcV8UfSTii1imgp/YJ6GoqyYJShz4BgKnTiC8vyOqYTiHpUSAUWdhVoFhbxnSpsKpxQXFf7CNBXrD599oOSi4jgoKipOh9mGQrxSlqDUoaEkFm2l7AGFjIIJKOqglGtCIeNJuQcVDpNFRcwK8aQinA0kFxXZCbWpOJYK8aJChwdED0NR20rZVMhwQ7wOFLWvEMWAolluynNCoc+LMkXltlNWUBEOyigqzo3ipGL1mE2FTJRMKs6e4jYUtVPKPlCIE+oSFhelTUVXf/RMBXK+flDRHRD/wCJS1FhooNy/UhE2SjQV4ikOKvIHJZ5UNE/KuKlQVyBaVDxeAnVRUacLomUoZEqQ8xaVa4b4HlTEDaI2FWWmPLA4HCWairJQUlRqXyB3U9E8HxAtKsok0JFUSKsQ/cRiLpB4morxhOglKjdMm4oUKSUq40Dpi4q0UFZQ8eYgp7HIbTUcRUV1gqawbG8kFhbThYgLdyKjqXgsFxKLijoHREWFnAdyFhY6I25TcTpEO6mgj1MewvI9CpmmQj3+BsmiArcLpITlzANyv6hQoxGiogI7E8RcbNgg2Vi0UQ4XrTNEG4vIUSqoCEaI96FCdRCtQQUGhZS5uCCTi75CemKxZMhVXGyQ4GI/ILWxOBeIGotCMRfJQdRBRRkob1H50xbiOFTULjH0MhU6VshjUCFDZpwWlsvN8PgVizkwNG8s4gaJxOLwkPkDizpB9CcsdIaMycVYGX5iUf/rZpwOKiQkhvbBYmgYbmE5XQy1sfArZA0stgzJwOLYIXdx4SEZWGQHcWMhHSWx0InSWNQOMjYW0hbGKS76ixFfxmI5GSph6QtkDSziDGlhue+KOD2xqL5BOI3F4YRZA4s6Q/zCQl/KmOKyqww/uXDCHIuL6WBomovK8OdgsR4MlbBcIqQDizRB9oXFNUOWsSiUmFhIXxk1sNBOmDmxqN8LYzYWsr0xlMaiy4zqg8WWGOdLWM4nQ4OL1TG8ubgOhraxKD3kPbC4NkgIy/JSRk0s5HvD6MSimQojAgt1ysjEQlqIJxcxMnJxsZ8MNxfBM9TG4gyQ98FCWoZvYXn2DD0DC50gfWEhA2QLy8YVRkws7i4hzjAW1QvStbAQvyEUycWxMyqNRVgY/1oHizIpIltcdg1C21jkKMzXwaL8N8MVWDycItQXFnXJjPWNhfQ34lRysR0Il7j0BaHaXGwrwwOMyIibC31BBhfJMa7NhXaMWFw0E+MUF3dbEfqTsahTQrgGFo9BmOtfWNQ1Mu7EQgJk/cJF2hgJxnIwfgkurpbxAwx1jPkxF18zQnWwaNzPEKOEpT4j4jQXEgTpZS68Mr7AmE+E+uLCr4wyF3tkNBiyMUpc1o7RxUUeGLq5KIMiZnHRDIIcYGhXEVpcSH8hosGYE0JkLAVxPuZiXRFeYNSAUF9cZMe4zYVCEoyzY3Rx8dZXREwutL0RVVzIWBFBhj8RWmQo4iowwo7wokfLXOQJYTLODaF1uNAXowcYU0WkuajdA9HBReMUcTcXOhZECsyW4QXGoohIME6PuBYY3iFMRsmMTcaEUINRIc/gIi1KLIH5/kb0xcWjF/HE5KJOp+AOLmTMgjLBmE4iDMYZjQ8YmycUYOSVyALj8IQ+YMjzItpc1CHIDYaOF5EC8zkEvy4wKghVgFFm9ASj+UDMC4woIkaDUVgRDjB4hJgLYuTncKEGhJbAnJUQBYZ6CfJjLtL2QiyBuZyEc5sMJbgGGFMkqA1G3BFjgpFmRAwwyqCE1WSMDcFBxqKEscBo+obwvcyFvgphPA4X4gS5DIbPBDcZw0HQPmCcG2INMDaGDUaKiA4w5CsjwTgXRN5glAERCYbMSsgm4wPxjcZSCWOB8RgjwW0uqr8I2ocL2TZEC8wTcVaCkT3BHWDoRFAKzGtArAajukoIganfEFeBIe6NMJuMoIS6yegSQU3GGgl+krF7wlkG4wgErQOGLgRXglE6gvY3GLoiOsn4UgkhMOuCWAWGtEoYNxn9RZhFRigEJRl+J4xNRgkENxnrikiDoY6gl8CsE+EsMnQguA1G/SgAtcj0gkgy+gehJhntSphJxlYIWWQcB0GTjLgT6knG6gmeZDwc4SyDkUaCS2DeLUHLYMioAD//DUZtBXh+JhgyJoCfQYbPABUaKyJMxrIRKsk4F0I0GcdKcJChjjAeZNQXQZuM21VALDLqB+E0GbIrQC+T8b0CPNBYI0D7ImPJhJpkxI0wReY5E6rIyAExyUgvgpMM9QqIJqN5NYBcZOhUAP/eZMi3ClCjETMgnmg4BWiZDB8I9yAjRUIbjZmQbIyEHWRcK+EqMmpLcJPxk6cCZpKRO4IXGbJdgHGj8STog0bIhEJjOwBeJuNYACo0sq+AJTTWB2AnGdoqwCKztg3gMcnQlwD9IEM+MuFGw1+AWWhEBWijETbASDTmCNAyGWkHuEVmmQF6DzJSS9gisy6EaTLUKSDRkHcB7kLjdQHGJOMxKyCKjLoWgsmQOQL0RiNuBKORd8D4oJFGgG6TUTuA3yIzzQC9TIY8CeNCo8+ADjYEONnwCVCJRjgJE42tACLR8Buh0Mgj4FpszAA3GkrQCw0ZCWUytFU7f0Rm/V7tdJuMZiH0RYa6AqibDFlPQAvNsAGUaOwroBqNegAUaGwfgLnQkAC4nmhkB/AyGfJBaKHZFjstNnolGI2tAGqgsSRAC83N/+iJETAbjTIC8kYjOUA0GtVVOw807tfDLl9o1EnsbTSartj9+20yNJx23ocM6RXQgcaS7bQuNIIHPIVmO8AMNCoCaqIRPSAHGn6qnQsN9WI/m40nQJONI9mNZTS82rkPGj1Ab6EZgp2X0YiHnbbQPAdAGI2yAp4DjTQCKtCoH9VusvEIYj8aDfkGmIlGnYpdNBriDzslG+GyGy82ts1Oxca52nmxcTg7wRE3BRgNeTZ2nWioE/sVaNRXtRsHDekvu3uyEcR+FBv9bjebjSXZDTi2aOfFxrHYabCRZsCfjMbt7bwOGqVVM7XRkFdjtwYadSx2HWhI+wCIzZDs5mRjOO0y2VijXRQbEeBmI692gw5vp5uN66udH2xoVrsNx3tjdrbREJfNvMTm+2WmSja2bLfMxiL2GWzs3m4WG/Nhl2YjezsvNtJsF282am+nYEOcmo1i4/4Q+81G7S+7ZkPmauY2Go8+makHGnW/7LbRkP2we8CRnJ2DjTXadRkNbe2iDhq1s1OJzdEuNxv6UjNPoyHzZabHYaNTMy+zsRYztdgMl93LbHhnty42RO1GsOGfdjcc4uxysKGumtVk427F3M1GHW6zWGyIq2aj4XidZl5whMOu6FAzteGIdm+xmZ3dMhuxs+uLDXF2EWyoU6vTE46XmSPZENdYKZsOMXfSsds1HKua5YJjXsxExxHN3HBc3kwLjuzsdrBRXnZ9saFzNatg49ECzEZ1b2Z3siFjNssbjr6YqeCI2WwOOLbN7HrBcaxmUXBsk5m22ajObolN9Wp13mbj/misPAXnXKxUFxv1KeYfwTlfZr7hGJNZJhzBLgqO6Mxmw5F3s2uZjX0xcx821KnZLTara6zOA45HK9bewUb5rlbqw4aEYnYPONxp9hScm5j3DcfrMLPhSKNZFRw5m3nQ4c3mhkO+mB06UjDLNBv6Uiuvw4b0jZW24XDJ6izB6Q8rt+Hok5XqgmM/zDrgODezmnDkyWwlHMdmduio39Vq3nDoKtZ+wNF8USvdcKi/rcYyG9Kqld+Cc01WKjomNVuG41jtDhx5N6sBxzmY3Tcdq1kKzjrYFRyPL2p1NxzVizkd93hbjYSjjtkqXnDIdFpp0RHSj54o1qcMx/Kw8osO6a1UFxxpszopOp2V64ZDvRrpTjiku6yy6HjdVrrp8NWqmo4uWAmPLVu56CjebNNxnlZ6mo7W7CU6nNWpAUfTZyOX4ZBvjNBBx0utnHDYiXUbDvlo5YVHtoqiY41W2XhsVsLjmNVqGQ5ZGjPBeY1ibDzqsxqdbTpaMXZdcIgvRlqm46lWedMRxDoGHX6xyqDjSGoUTUfwjVEWHk6MvxcdPw9Wo+lIvZXfdOhgpZ+Go/lSrZ6CU9fLqgcc4pLVPeno1apNRz6sSnT63SqTjuLUaE46Ut8Yuei4NzG+nnSklxrpJx06iLGLDulvq78ajseiRmrBWYdiVXTIulst0xE2q248klWJzjRZzYHHqkY56SiTGEfR0YxWXnTkj8boajqaTo3chkOXZKQ+cEirRt5Bx7kbaR06JjvTkc160LFuVmU6pLMaTYdOVi06r8EqFh0/eV1WQcc1vhmNBx0ynUZaeLhq5G06/Gl0WnTG1cgvPMJuVaZDvxupLzqu3aqEx2TVkw55qVEVHXf/ZqSgQ5630Rx01Pkwii86ZC5GV+IRo5EXHvtm9T94HLOR/v9PdGiw+uP/Go6f/drqx//R8Wd/YaW/Fxx//huzrw3Hn/7MLC42Hr/+iZlvNmouZniWh9n5BxstR5G5H5kGnQiyK6ZMo/Mmss+JZdADnJ0/Csvc14vsxwYso+N+nZ1/MwwzWlhC5roxNgzVewrZF66EYRZfhOxrF4lhBJeq2fnnuDDMkePI3DvNgWF23Ifsi2MwzOA2Z6d5sYzx/cjBOAyz8iLkMJwwjMLDcR6qLbtQp9Yij9Mps1B988ijTohZFF/BucA0rJIeqCKXQdUsZruRTy+yii23kdOCaxStr+a8lMQmgpvPIadxHiappiaQ19ZjNrHtHuR2z5xJtD7C+fFbFqGux8hv2bWIuyaQ44oYxOY7OkdacNQcOh5j5KkIcxznE+TZj8xBDS9Ba9kctrz4sWbWWUPLi2ph11xjCK7HwMtiDJMHkXOtGkPX/cj9Dphi6SGdu3CPKaiZLuS+MWcKA1eQ/0AtoeMlbEAtbQjRYzEMnHUN4cgWmLhT7GDHbW1ExQ5KtxgmxhVYoTq9BkaGdTPon9NmxL4VtN2CoaFnBGquyZRyygg2XYahGjg20PTK2BTZKSag5nyYqtMwwe2XYWzUEDWA6CXaHK3CANXUWpjbqFhA2yPaoJlBA1A3qjB4V8oAdp+AyTPCX+F+NqoI+tVYBSbHFf5W3wOjW7vpU1NsVj2kr/UemD0D+heqZqkv7FXOwmyZYk8taMO0CPI3TMO0EntzNdNaNfK6ZmD6znnyDlSNm0lxV7quTdOCw92QD+NyoD66o40Ly9zt7oLxwR7qglPavF2Pp659CuZPOtQdqJmnU8Jcy3mYH06B+d6SANWIOZpnASZd5rrGIWBOmDu2JEC4HcS3nIGAtYi5nlYJCi5x/kUtgOaEuI4JCBiOgvi7ahIU5okrnIOEOSFuzJMg3ATeozktgVcmrmMQEk6keFPTSxLoneC9OAsJK1PE9bSIMOLw1nRNS6AZ8L6xW4TJBm/qriokHHF4az0BCeMMeB9LRNji8tY0qyUI14P3jd2Q0MvzRqdiCeKsw1vpFCRsXQXeJxdFGE3zFlxhCYL7wfu2dZCwuo03Nc0S6IjDW+c0JPSz4H2kJoHmG7w1zULC6C7hbft2EXbtAO3qLIuwQXhbfRgSeveDdrV/UYQxh7fwHCQMRsD79vUilHO8qQtagvaww9vqKREeuxe0q4NVCNj+yxremhYgYd+eZ+5SJa2/JAI+9aGZrdmiMhZMaxnk0Fc9//jdwyO0/OqchJjJI17y2iMe3RUut469IAeA1cfvufcVg+GyqjQDaWnDmQe2L6d6msUBVMf0VHnZdM1BZL9rftdyqWNShPCfT0zvA7D6mU9LUaSmqiJsOOnQV772sLXdAekXHcBQyxwkDO7A+NCD61771oOTXSH11DRBu7tEmPoXgGp+w9hz3vmqNd0ARx0i7ATnWAIdEgBQ9TL3NT451xVkrZKzYQASliewsP/X664Yb3aDgRQ36kAsQXuL2wUQBH/bPNfuAolQmCnOaAnqGexrbeOObtDwmOltgYDth2b3Cc3pybALRJ7SQqdZgvlbZd+Amb83u0ChSMvGYUj4aB77tVkJuwhGA1LURE2CdtbdP9C99YXU3xBzgmFIWL8H+1v8/gWAzBQprSJMzu43rDoguVDttICScI0E0W2y/9A67gkL4LQCJV0FCWZyWMx1r1+9QPYCSvZVJbgXprMXBgs881hGwisQMFi/ONg6vsDjXspIry9BzlmkuXvanfpfJHyoS1qAOLNY7Y31TnhWko9N3RCwMobFfujhBY46mI8DNQF0RBZtbqG1R9FRPg0Bo9ux6M1t7U7yVDq2rJdgTBYPhWanxFOFjfsgoN7mLIFS0KnvKUkyKj0SlKawBGt+JxwwQMaJugTDzlLYO7vAoMtF+0EI6GWxFKNyu9OaY7nYU5ZgHEuyuQOd+w+jgs5CwPg2Z0loSTsl1lFR6ZOgVMTSnG52iP98GxUn6gLoEJboPzbW47iW/c4ny0yUF0IBvOxSQfo5B3i1sg8qdx2EgFtTS4bR8FpRgHgYxK+fhYDjVeLobEWA2sVCXHE2NC8+SUB830EYr/c9CuLpfGRedDmYj/aQeVMRdbUajNdrwP2T5tXy5C2al3W544RN8zMgfxGm5332njRNbxD2amRYZQrsL7FZOuKwR9WaWeEtYJ+XfKO02KIP1ZpRcpnwtwSjiwXwXzVroxhAzCZ5GVjAkkmTeyzg+cQgvQEW6NcNKpdMoFo1aL1jAlw3x8vCBqrmbHGNoG5MnBEbgDnFImyw9jwb4l0mRkBP3GdG4Ams4IMvNUFjJ4YZjL/oyLrcifoO7JBo96nLPRHlKgoUtkjlIzcnOkG5iWMYZKF39sL2MC9WSe1Hbk6Vl0SoRgEQ7b7w7qcmF0krMUwz2vymr/YvjguxDdQPbmNRvVBhnAe+AB3DpOwXX2Gd6s3NDlMnP+8NT5J9ihyFeba+Gh1HGqPbjnr/i9LdJWoK+zyc6uAPAd7w+uht7wi7iGKBfQYfa3cYEQAIt9+0/QvZUDsFIQx02zfxv2EGnbX82oPecGVBgThKwkKn6x2K5QU6UmXh/Nq3fppXQgpz+F/NSHcgLnb+tY6V0IOLDbwsjDY4i4ZbXKvZ2tMgvhNG60+j4fROqynPNNC7xGjUUNwgyMJo6ZpukHGtZttm/Ht4F4yWTscNJvYajerpRsMhx2Zo7iY38LKw2b7raDzs2gyd50ZcEZtZtReN6Uk7mibT9OkzqgEUNkvveDU14O1iM+j/7M5/4z9thdGqq+/YTEh+89p+qwH1XOnVv/rMz2G45CNh/N//9X/9X///GQEAVlA4IL4sAADQMwGdASpAASwGPj0ejUUiIaEQSLyoIAPEtLdwuZc7dt444RCnv7f+RXk+3/9nbzBj+S+4C+Jj/pgb+bEh/SPyM/ZH5q+V/7X8u/QX0nfLfcD34MPfqfcq/MP8XjV9Z3qTfk36v4Y23PoKd6v+P9zHqtaxOQD+sf/D9hv+H5mX3j/xewR/PP8P/3f7/+Uvy0/9n+n9K/6J/qP/h7iH8v/tn/X/vHax/d32Qv10DquJp8riafK4mnyuJp8riafK4mnym/Yy151FChMfMnpHn0kAhMnwKoQcPboxI+IQtViCPiJKsWucunYsoCv5OoJn5VYFFeBCpUGcyhh4zeSaWNDnhkukG4n8h5BV89J3WKHK+dwciQRYKK3D8yRfxN4h3n2IdEolN72iqDKTaQw1RAKNUKOD7zK8F/Nlaf1qkkae7Jt12snz7EO8+B4Us0G+AKswYR/lEBT8pmjW7VtVI8s3d015X/nxscqXyMz1arjrNooJrc4qeHLv36Zr8lWrlCuTH5+Yh2pnWFUrXb1IHfE0+VxNPil69RZ5HbTCPsB7z7EPIKv63a367hR5FP+z72r9ZvR7JKoxild+zUixfqQwX3LLPRElNP1jPrtXwyqQh6x/7D0scwf+FfKeb3x+udWkcvoRsGbHThp6Csn8OuFQOtrGs2rjrHEKj2rqYPOayNBCaAbJrTTNSZ/NBk/M/NyKjWvPSgYNvHLaoHGQl2GVTT4ut1jyvwq55rXA8O4/u4MxearNHZD80noh9YuPrM40fo1PnhW8HGkge2UA6M+Iw6BSBqDr37Dl7zVh4TZvWurmGYkd44+AVScoX4RTaVs65ERXDv/aRtiDkpH7TpkUGkV/tpkDE18UO8mOptg8gk2+wpgQmn9Dn2eAyC6yPB3jH87H0nv5DvNlSm8Ey+3BEEWLiqpedoa/8jJZ+4Y/oH8EU+lag3Z5MB++MV/q5PSIbVcdeNrn/I/1UsgXCBI4XQZ9aec13fo5/Om//hsp1ogLLwuRJTT5XE0hj8ZRVoufBto7CU5EXWzPp/3DZ7+Q7z7EJkjSksA1M1TEY2/v7/I9HF8vJIj4EauOs2rjrHaXZySeatZyvmTeH3OIgSFVlbpcdZtXHWaU1ZWnKBJx9/qjTsIqn0JVflBmNNUgg6iHefYh3nwW6+tFuacjrUY1DnQwKCSIkpp8VCFM6M/foOwS8YAG7VSU0+VxNPij6yj73wkgAcwVOc+gd3+EU53A2rVcbTePvgT8E41j/TY5bEda7+3fE0+Korj4MykyLHfYGhBYq4IZPn2Id59iHSFIXSQYBrmod7WeJ+H3n2Id59hlEDtHWFC6oQCgjYrVcdaDXf3b8H8cSGFYJq8TicGTCbeVxWLXf3YGZzeVYjSHmGzXau4hptXHWg1392/FRYTwiSlTfpEy7WEkRJTT5XDcu50ZThvSlli5w31dDVquOs2rjp6uGY8Ju1iDrL/m1beVxNPlcOD75XPGrC0lHszl5BdZ1NuxiHefYh3mpOzhKhEEuzOlnqzwd59iHefYhMh3l8vvkAiJ+3MfnE2rjrxtd/dvxZMODlbpoysn0w5s9/IeQVf3cGGy37LY/mJjd1O4P1xXE0+VxNPiiuFITiUtGZdZPtX9R7pcdZtXHWbRDVmE0RP8Ls+Xg8HBalx1m1cdZtETQe/4ptVMr+p54muJp8riafFNp1a5GpJpt2cI1XWaIpp8sSR1rv63FQlF6Tg0SNnu1vESU3rdBH6UIYGMUZbDrkyfzpWn8z6QgESU1LcGgVwUFCHi+v1/BBZSOPaZUBl55mL+Q8gq/u4MStXr9bJAGh6LL3gY7nYzm3lcwha7+7fjT91n/VuOt0qMJs9/IidKv7uDDXyjrJSjsdU4DeD0O8+xDvPsQmDFS8wpoyWwdiYJi4d59iHefYY3mS5BVxbTSmUlQTBXzkI/S41VcdZtDLQHYPo8sX3m6FQlpr950uOs2rjrNohko3Jqj+qEHI4Q7BQSRElNPAcUQGGybjLo7IAipcdZtXHWbQxkxwV9QEzWDZjcY9y46zeF/dwaBNtr6sd+veAtSNSIqX3QczUe/kO8+xDutzsSecMH/Id8PizJDQ0PpcbWu/u4M+6HxVroy0xX69xQ9Y2RkaA6VfrWNArhFOXGIdcU1rmWVP+2vj6BzT5qqNsIpzr/zey7FdmYI/T4lNcdZtXHWbVbUe/pQj11m3PUuElNPlcTT4mfNCQvqpuRmmzcv0iSmnyuJp4Q23k1Z6C/qqabkScIWu/u4MNFRRU04jRW7h8ryFNPlcTT5Wy1opX+3dTx2JGr/sQ7z7EO81HY3dPHee3rz/EWEEkRJTT5XDfG2SE53xRdkXIArAaVjsTT9Y0CuEU5bnQYtiOSediwzW4UiSrFrv7uDQJuWfWn3ptAQmeId7q/u4NArgoqnjV5QWWog0F39u+Jp8riXZkzj0/aYzu3UXPlC3P47z7EO81aGNVbUZr+ItUlNPlcTT5TqnWhp6qFFq/hrdLjrNq46zaKGwsmUj8PQ1tEWadgoJIiSmngd8g+XK+F7oueaXjT5XE0+Vw4rPGxDOW3TAVLdsTauOs2rjrG5ZhqLQ6L9RysxMPn2Id59iHRKSNIvIYA7omQ5/k7uB02winO4M+6IMdMlQiStpwI/P5p8riafFVZ5BnyDFjQIJIiSmnyuJdxlwR2qLr4AUlESU0+VxNO/LGsvtfuvZ9/TVquOs2rjrHGUjt5bGpcPb8NO/zWpb7FEikUvfyHefYh0PC2cCHjvh90olVLqBTWTwtcR61YsfpcjrXNhWl4dUWMSxTJ7RBlpTnn+RE6Vf3cGfY26OCO0Y4twv4/Hf1XqEU2lcTT5TZpkk6vkIZggHYWca9JWPf274mnytpMbZNMjFJfWJ0WnSIkpp8rZm4x1B5I1SdEHeRr20QiKtVx1m1cBl0K55ph+zj8xTkrhoytCHy3OzWalJ5L6kKuJp8riaPK0kBjLzPn6PCgs0+wT/COkymT2eQRNMrJ/cZdZcO8+xDuujkeCSI0LZJ/RykvnX5i0aIBfviZGHxqZlcxCku9q96BXCIO+7gW8AUc/u52cGMrmXquaHpfuBUm31Ijt52jW1bhf3cGHho6Z+DeFQ4k08WmMgQA6fhS3JHPNrNq+8+xDuxVTnkKkucWduWC48+xDvPsQ7sUPceG+RvPtFbmGLA+VIp9+4gCXwWY0+VzCFrv63P3RfLv5Bfn8ktibVx1m19GgVwUZB6TMuuVWuLeu5tXHWbVx1m1cdZtXHWbVx1m1cdZtXHWbVx1m1cdZtXGwAD+/keAAAClW8tm6T/Bc9N01fKjXKYajy3b00ahOv5Y4pLNc6IzbD0DK+cRr8fH6MAjxqj3YpT98OiVtjO5P9zmgWhlJJxUafmmDZcpCMpyLOgXJoSMVOuQ6YftsPmF+x4A2J/cf5bx/i/p2CVZ+g81ZrsvPqp6TigjJ+XhrLXJal3O9a6z4W6Z4baAuda3gghwJ+wBvP7/67Nt63OtGuf9UpP5U8Wv/m9l4FoA3rfBlsEMN0NcKpFIRrDvTuu7i+ntPZu/zPV7AZ9FaTsC/jRV3+OHkOZJrAFpJFOidgj3XZxN4LmSJZPljHufIcDr6U44qR1XXJTVG+yNRrVrhG3NCCDHvFgpczV5wf/D+/MVWJxOjQu4GOTZ/ImubQYmIAI0RH4Hd2/AsIOcNKnp4XtuU7BUPQ5CtCPz5/sPUrw1aua9tHHtHE4b9X/enP/hQRI20aOCLWM6MF+LgTVaZumS1hYbxlhHNpJDqXfHah6A6mONtJYrqfLStulp5O64iQAJxiB3mKUSuMq34Cv++QfYHhPxU8BNQFQrJ+SwnCouc8A8+uFEPt5jzAko/SOhu+zcHIpejOQD4yPX38/RQwyyuJYQ3wcV4EasyrtT8vEmBj0JhEH1aYukUdQrm4Xcbq1OMMUEdmCyPG/VhXt0ae2I+4aeridqymNf2lpq6Xjv3oaqL1Aw6fDGGXli2dQB1L791ew5A9cq+IdflhYjcxtdNOh95ym/Xvzgz6HuIkEn2a6bAg9WSoCDREcmdC74ZZftlZABYDUsrkY08SUPjWSspwROEzp7epXBwiFBag1k1K0KCnW884+N0ejDCO8Iz6JmFQfFbYoOWcvQivpI4PDjl8kXsKOuFPTCo34GgXSF+rnJiNaiF/8CzMod+hLHxZCaH72rQsVAYhaH0hrjyk9gmhKORXPuYICWmIrxSpuDfVdkQksi523YL1M+txIxzhmk+yKDzh5HNr5jktk2rvcU7dcyD0LR3nzwhYwAv/9dhO8rjisSTbghbFaBvdDU0tlYgptUk9UopRCmgwcHnDRKPahOtczKpaQTMvtG1yRIeZwI4/0VhsrqpFiLF5zua+oX8OlBZuSraM4d//fG9zljWXCD6mauY7cyBLYpCBbp8o1AAeFM80+/4+8CUHZKNcZ6su8quYZ3l7x4zO1kg/TAj3Xl1XlBhGePE5WV1RRmbZgEiMm95UlTpMauJ/ySTg5E5xoFPplxJU0v7hBi3CxWv4CDVzsovRkgqd/TupIp86aaBo2z9boInqivsToOxOMUlcnf5Xa99MdicPtxC+r6G9n1XSYh7yHQjwZa3OLb3BosqTOWTWH5QHlNkPxc97X8lwok/0J9hGfuZOTSMOUr/u60fnJTvQVYp2CyaI3Bs4peV8526CLS6VyIT4k2z6gSggJA9B2nacob3kMpg0C3cEdFvsWCHF8GYTKqzFwxJ8I1UCUGjvoDjfzBUrgXeCdDRHNVENRSYGq83GQENxWLXXo0edhB/pMaRFSzrxjXUzTgfs+kStJMjMEc+nwRjY/3EZ7l5hPRYMliANFP/WuXA5RuBskDZuafv4+nvBUE0R3+1RMT9SHekWvc7CkK94BQfg8iCXcwsbb3VxkH2cUFhZb7dfns0cJFb7Q1GDws/4pOnbelJzBqmPgXIKx/Jk1r//5wYDhfuGdXxrz5EUnSeHA91O+KlpHiqOLlE2qjtTIq6vN3mKCKyT09v9L5mZ9ilAphU72aK6En0K/oLoJht5oDVxJMxqVJvpNdaaB705ccNdgpooBoKMb26VFJ245CwkNboAq6ZcHuhCjwNJgJRKODLIXbKHaZEMoYs69DGx797ADBuvf7hkUTgbNRT6aeYrAGOzfCU8x7CtEbkmxa7myUXpq+3QAifXphd5qhu+bEZaJA0G3zAzxN3TBJfSeQdFM86OGhwJD9Nx1KxVqZXG0Wp69mIj6SVSr0s8BNZvre6yGsGppmt3qct+tgoRQozXMRfBio48+xD1dHrgJbVuhRUg0B5kyODB7N44a2SgRrjvqdZya85CzZPNgb64fPz2OvIFDlwNdO6ay6KYW+wD+JP49kOSa9frXvpMkLUYoE+L8FZZ1jvON7zWPnDSvzdqpPnb3Zb3lYa1HEaWT3PL4ogMVwN+PCFTFInqDHKN6+JU0tUjXJ4BtghYyWqddRpy9IMo9nqqS4rTyf0Zt+mlCdCr6ePncsTBIV2ZBhE+X1TFodPC8/yhW6LBbKaNBVgg33+GCm7F1SDltBIRziGUpaOOBP0nUufAth0UZKRnkM4XLUOFeUghBDIYJZiug0UAUTsYUg+ugoWXIBjmNrpIgPEANd6d347hLGJtIlg4Gs02ovcqj/SiY74PRXnOTayUgHj7rn55BGWHnN9D7FGCyhmSeDL6vp0jg+Tq+fVIB7QNmDY52rowRw5x3ruUDkvk0Hpg94kjEFKhpdur4TdBxC4guBRNFL4kepKO+LGJkv6RSdwcu+fCpDKbjtcOucupvLP/mSEsXf11xiySv/WChkIuIRclSAExFzobQBnNfP6m5SMVN+BC8TgM8u0fYm7/vF3XcbRvYhKUBU9H4JFj6Bjeugyu+BDQ0vgcDveaBLqXKHqdedXTinmFRxh1stq/WhpF5NaE6TEaLuou4OT8amT3ehxNSwgQ+K9Dz6m8uPjAiQ71jB6fgdwDV/NubVzqN9soykLlnrrRHRd5/zQKEl0wo0TYDqz6ipkQeqGJfevQiiqsLtqk78R2U9UcEhe0VxwCEGI/nNPKn6vI6ACz/p87tqqbAdGEywHXYcTlWNi2IIVoenJcoWJyKyyFl1bbv+gztwTgCOgmNFXcw7O5yd2jYxsh8RPURbYvkdQQdY1JoVQdfHo8cP8z4mWCYRKMm3Lu7AN/WO3or12lx6nbOjy/5AgNv+PCU3MpjpVwsUhWrnDkbDYMaYwLhSuOwH8tWujXpxOe8QOuNiTQpAx45IizirOwum8kN3eY/6v6st4nViNrLAJFETcCGzHZV478o2YFTQnCjMOb5me+gpHhSYev3W8aUYWEhV4rHiyA30sg1nJRiMtJyjAPe0y6d+Pn+fxyiMNkTKhu8v9h/VMVn/lgCzyHQ0shxRBWUTrbcr2EI7/Volihi8oTRuc1vXpfRpV0CCHv2wepn6tmNWijaiUBRrUr8nRwvE7K7I8hAVpBYd+Q4p9gqnz3bE4CqRGNgD8ZETLcf7nG7NxN8XPFysPn1aGwAJrUwIGrHCZ7PeeoNum/GkX9TWSkH0RG6id5+s4W9QGzQrAAzXjAbwh+JFBKOcbH0vT+OTHNQ9F7PNDFjiiL6/M5vYY5EcQdsUlvvDQtPVH4HjppYKQij0einP0P7WzSG7XOkVPoAr0rfnA/ryBMJ7wvu7ng4SusaIxTmqhml2JHA3OK0HYO5UHJZc+cDE9XsZ0h26PSExkdReSExnO0LFcyMLQRf+5hOIoZ9uX3iDoMffl+sT/17vSB/yaQAE33GZA1FIhuyapnvSJRH7TOmbZBIDQPuoHKxOxJ5lHUGAsUmNcSYn4sMxh7a24Mk5KjC6tsXblvDX7/g4eevZPcfyl8amOnhBcFf9ThI2DwBKRBBCXrvdYz+vFv6au1Pubd3r4aBMC7mkvRtyAsDMvGgO+TxaFsV1zR5LdiG6YX+rIbqLgOhLX0Ea3ZBpe4pux5N5jync/wkIOpaxJVAk5x7SRXzIY3FVSLi+M1vtQpAVuGpPwa2GBGD4MZiWsWHUJHvk18JW2LMyYOTrYUZgIdLtZiMTWMr7jAkCIjhg4NmXQh5VUyZFlCIDi1jmvmbHV7eBSCTuiizEJLgTuBPooTwyN3GXe+p8PZjTSqpIQb95GDatGPeYMzJnvQD82neSY0AjNfhllKkeVfNfNj2hpJcpM6I1KzMjMDpp5gKmC34k1khAgfdrrXa/sFMSZSftnu92TvZ8eqVcr6xXzK96Xf4HHfZdXMlTgGTj0s4Jsg+QNO8eoq6C87f0sNIH2LLVMzBv9tCFKYREjZCn6gB+h9S1cDSSH5xq9nW3fM2tZ0BTkU0tjFee0bpt2yDAZsf4+ELZ3oOZI+zlMfidPH8O0doLq0+e8NEZvOYrtOvc3m6vX5S/9pwdWtJv15prOWShubrAfqgpH3Wt/h9RvgD5pUizErpGXgTUazaRCJ/0vwLKHGyiZmaDrOg0C3m0ntU4BgdX/OVkkmpCTFtaeP42KV28PtaHmP1YiSaER6QDyK0mjUP+UZQUvxDSu0xAUAdFrZwkM1nEqlYEEUGeYvcx6zwZifMv/2nrn2XKlkfjLj/PPR2VokPfFUIb3xr5pnMsw95xKZvrI/YvVaxkfRipG4aUdg3veC9pVsfuBVofwtTjI411uwefbIN8lBdcdqfHsRdZCnIMxrl2OfeNSAgDu2WaoJu9ypt34s3Xj6o6l5fS4sekoSXWGfZDsB08c8OMASatELFjCrPYBGy8lDbkhZDBiwUCuo1ZxWTDe9oCWLDe2OYJzb/2jjV0gVUfcYJLMlW1RMKBSU6wJmSa+17HoaKauGy+BqLx/UQdWAJjJe7xDyhLtcw6HUZRJb9CF4jq6pXLnn9zkDh9ULcgWaqTfGaWtoSh+GVx9iaon/+DyMymlbMAz/xYoaEB5bjiwMrh5xUJxIgKj/ZsxzcPzmT74dMz4igtBq6+YfrYsRhzbOSLf0mU4hivvTJgLSrrJX4MIGS8fKBBXowBmTJyV2UaAXzU2Ohq4cghl44N+ubZwK/Ra0GB2jfzr6jixdtyt2TNOJKLNMlWwMBTVWvEEaWOEtppS8edqbaxa0Ki2+DCc4vSnVFezTlT/jdMiGaPKBk3eXF6O1DLhmILlS6dmorPmcUi9hADzrj0K1nSZU/9AVvBOVWBralCsJMTJHmOoekSBUqajpvO04TLfJlZ6S6RYGLQXT/JuvRxgLRArDnZp3+FjhcqCam8Bq2YIxa/UWUGLUhCd1j7Tt4SBR52J2fxSh5bX0/34j82GtUP3bXzIrMcCrP384mC2gEUSbt6PUvYjXCpWu9rE8lQU0gfSgrIfXX9GvTCcS6QKPUozzOE8+3kwBvyAivMDyzg3KWRRxq3aJB5Z+D0iGE+hRXKA/4CPBxviM/zfSNaAJ7QrztmU6m8K6EaHhVcxkiRcZHwQJXKAjsueA+/RkfG1+dK2pvo2WmzGqWiv+kNYkX+SaXiZk1BEcFPxwujoCp8fKWe+YsGNwOmbiJeW8cU7ppPQ/jwQqmhTRSz3DBh8SF/GqtRjF6oS7L44R4vE0eDSYRfYdq8WwOq20XBM6vgDUoWXossQ1lAe3IPdjXj8P8tvmM9Oj4ihU+hvG8G5KtgtcnNAHOacIIydL2g3x8WCnWmR9QCXm2INysrDzEH3mihcFREBRAgBZq/0RXXkrtGzy7hSoS/l6q22hzbHN4z53tisRs8xD+1icmHmblxKooUhMfMDF1hjEML42HtTHdHb8HDOGj3fMkjgtH9nMDvIHpA1UfCbqVIfO6L/imKhtounvwHz0C2OUi3fGACGWT1MQX6Cf4FruccBmRAlOfHkkHlwNOIzIx2SXOLiIvDfpWHToslZ+b8BdCOM9xNUpW2ZyqzXxNJaXXWnCgpRZW6tUkb6NBjAtVYdhpfdCyASybPsckjQGjd4Df5G2gSOXlcCy4mugGjnj/ucHR5dnUkuCiSprXSWypgqjf20Yp/B5vWg9g566uUhepVSduDcr9BCEJ7rOXz7GrU7NjceVfOXneJX3svFN3cvXc8e4ejx/wHIrHU4dfC8zow7gEf+61/bLF+KmNkrt5IoJJV7jLwI4AbrSYQPuHfzsuFFyngoIIr6BjtEvjtbS6rJh0F+c6yzed2dx59XwktihNgDujcdrL/dZXuW/f4mI5AYotMB491BRnj1h1d/sanKZZeBtS/W4QZKhua4VVakowjxx4QYiEiy/pE5QKVfzcHV2FVIg6ZcJFzUa/dAzOwyjrAFaSLUHSwdpMbuxpsXoy8U9cR/2hZN8D/4KRmDc25d1vPF4jzlaSpQ09dm73cvcjvv4P0aNVjyQX+BgXVzGjxRe6iA417q/vXAXj5ukZur+KCN6wQLT3mFMMYETz56WeOQmg6IX2+YV/YGlIcXRLcaA+YOBcrYin4WVhD1H8DAsvOsJI/sgWbaV74hP6BM0ru7eZM7QkGVfWlscNo4aLCBv3gFg6uKi/bSIvndmOV0g7OvpZcMvCGlv9SKijaIdiMIR/I5OFHuqnwonZKD6OFXgeKpWq9fKBk85FMHjN7/c4oXkRZNPLSFrkId7qhWhKCHttsSkSuqEaedJfxFDAz4v7QMWMhModbVw2Am3dE5SS+FQT6DuzhH8RGX83opEum+cNQ6guJaL5YoJv1YSzV7FHHUB25xr6gpNvpT98B/sv00W4cg712gnaKQAJPrt2zQH3UiMoV4oXD4+6IETKS0axAWxUyD858ogZUQ9wPxT8twB3eIT2WRmnhbWtDlxXzwZOvWuFtjST3q6KG+pIkhl3eC33KbebE9x4Xc3NhlTYdOLJ60K9WgDbPOFTolfeQh22DfLLwJ0NJe/RU0B+qaX3afzB/sT8kOaf4kaOS23q6lp4FpL5852N4IU0Tf9ciy6ZKhaRz4S7B3tvjj/WBk5tc/m/T7w3CQQKv3Z5PJAD466/8PZSCTUEF3iwKPPox/7DQdojgotol+tC53sS9ifFNp1kAiq1V0gEKH8gQqBcdQmCaW/2RdkMbe7tCv2VrQmdpz7Bc2gmj8T4BJ71Y6CMsD3BmTylDGIFJmJBxkFbXJUMM0tyTud1A0iGeHgR+XOl4sUdHHdJaNdas+st+qy7WwMLpUeLe8N2PEdwgxlMx1MNuJ/A2SnMrJAz4e1AZHRC4JLGk9Sr+PBjjucw6qOpkm6BkGe+LT8MIB8z53xwGxdzqoXKOtwZWuytte+RwJrBLX0vHan6oCHSVhFdPD5DQpDgdNROE+V6WECQiurItb9BYnnHQkXtrYvnD/JdwchEkaZBBzO1N6DAIKlc2CEojawoQUZB0OCLEEY8GCkXY72qoThvHSmImbJJi0z209Sp3V5am0tuhdFFvjq/OhHerXSy6gMQp9NY5F84OKDbwu1taV1A/K369h6ry+lonTD8NSChtbugL1RkUNyj/KcoMW/rf7aTUsUyaLXj7BZN/Lc9hAybTliaft5p2wCGhjGVX05E7d4L0gpRfjhuiPyuDIWuTSudpu2dwqgyLsOG1YMEF2yFvWA+PKTtEm5ReRT0y/DbYfF97+Ksw4p0jK++veKGgqyb5M5CgYNGqedli8gZkS6HPZLnoQPLepxIxoq/a84Ye4/wNkDY+OsJgJWacV82t04oC6WZHSuYhgEQFI9Cgrt/vTx3eJwK3t/7V3h0WUf86VvHzH4waTgsGO1Qp5hOMmEXGYyWEV5xHntE0XFO1nZqQYZvbMeO0mKJ6YS7NOLBR7aCeRImDLQiqB1WwNMzQ5aBxZNGd8/dJqZzxt592lCHM74te6xNSnVe+v2C0iHgTM9MEMtIZw4RJwZt5vvWB88STAaYxySA1GBeBIv7SV1ZGsL2zzXt5eRAfUo+Lk9IUEKoc27rXYuDQXxv2iLnNGdO1t/UqG8aEvvRVPHNxjqViFiws909ZcAYveR7z99znNCTzP4hYIHKNkqVk45L2uR7oXHSw5Rs5QXgqsP8fHL6zifgdjiLd+6dq9a+CwgovWgNYGNFhz6kRPDR/QT8MKs0jkQgncwRfsQ7hK08FzWukMBg55to/992aShpDpXgge6rfUz9voLdQI+HtGyoEjdGIQSrrGbi6hdaAYYo44vbUIEiscWo2TgytZQ10Wkd1bhYPYZCEzHoXsA9tHrdSdg2dGuZbDcAW5TBJHG1VJCuJgE+a7obX/mizfN3pP+OwU+6Mhe5ppKefq4hy+hMetXT0Vlf1sRj3dgkevhXgZ5SG5pgIoeI88MnGsiJN8qoSNwrk/HFc4y3hefgVXh/jh10+Ngc7TwkDvgJNYPb/HNwnfrAh/UMctCq8FHNhFf8kYTnvO92m3JgKhnGKhiyFEIGtv0WmGvcMFoKL/yWewAjA8PMIUzGo51CJWOTFH+qtje92Lis/yCowhlSetqHwFMCAZ5biwL6hgHjUlmLKgaLHo3njPYitk9ETG5C941HjuqcyGlW2P+GDntGs2LfBYdsi1rHDxiBBqJvjtYR+xxwda3g2i+r+KwGOaJvaEpC9kObUsBz4x2IFhP96UU4YR+iOgeyEAoQ8QKe1uHwCmhhTcUY2YhnPecHkEs+Mcm1qrsyNgzL5m5Opyd5UF/P90Py9mYxz7ozv83Eg9Fcbt6im86Xr5PI3SCqRcMLA+IhSykA3RED6tJOP6+2kmoZ/FiKamvq85/2eXCUtUdLiDOqnHbnQR70HaL9SslZMPJ+zBBbBVPnHXcqokPwL8jBXz4dWLtLnwoXrFq8FVDp+tmcS8svCfJXeSa/ei0ypvIdWExN+h1CTioK2/RzEYAOIWmhi+XmHhJso55U+VGA2zOCGVWjYLeqVD0W6PwsM46Fg7sO3leRx9afBOIhAb9I4eWVLz7t3bFoTQofUpZb3cuetfv9ggAayQR5nq2tvS4SEmiJRP6ZjgzhEVHTegZFPhZLHb9m5nDRa4dJWxENb2Qm/ImkfjtdqDSqel5zZLx1jrJarY6L/h/92tghDjXuwS/BSwtHnQs6FC6ZXPwDM73FzHYbK44kYGTkZ0DdiRhJRsf+fIeB0JeGNqBkzUpUHCRJZ5e42frgwlgbLcox1+cpx00xdhFc47v6JL3y/3itHafz8FLAi5aHs/nXWSOLAQUvxKQyQzp+RMuylY5IgBuaYZuSOFXqQKIe0NflCRdZ4J7iWgbJkIvWkfC2oI3dMl0XMSQBoxFElH6aTVlWG1J4zvG+oTkYz7/sDDQh4/BT7yoTghEiMCZjwKsdsZrt/JfqREQYDOGWFKaQ3w6FKV9H6YDIK5vWrkMEU0gApt2XjgWbdqlfbrN5G66JhExStMP7Nj7T7OznVMzMYTbyM0JiJGCNf1k9gKewftY938ue+t2jCXHKLFk78920kEf6ci/0+vkVIryFuy4PBvcdErt/4PCV1mxu7MsIRF1xEhPjJyYbHX8VeG4CYTrPmCQvO+M+8MSi/lxGi5gws2s34j2gSkJXbgPWizfW8131QbN/B8qLtXnK8rZ/x7zGrq5AAJPi45zbzshGs/gLlNvSip+4NU+QGYQyyTn9WiFa9u4e3ZY2++uQQ46/I+kAUF7RFmE/JYrU0SJS+UuPVxzvFnE211o/lvJ4bmf2YXozGtVYR+aId/yHiVkymncIl/lASjyW9Ml4vIxVqXcStvNPmybE18dbm+wCP2v0B0dLE0/dCbCrY6YooPkJcDl33Wf8ER5dnVENXmlNp6Qa5bO+RoWyQ2IIyjvirB/nZdB+rBxKAEN/EhxE46ygFepJ9lD5/hCq8j4C401Jc4t46eHPPEFQddtq7AkLm2OeI9jKlBnVj9JqcWfFyGYAPkLAs0bQ6Nrcr6PFgX5SacgpkSRmJ2BErb1YbyXSqhE1wJ9ESJ8yuBptAOguO1F9P+9a+QP9xrLDGBRJ6Zzetev64y6rmNvrOWxf0DqOJgTTTLovq5C/HC/yCylw9N+yva61s70tu0Vl9y8LOnmjMhC2XPbWmBiQ/lCvUixZAnieTWBag3nv7UydBpczsJ6v+jTfqv+fm9HYxIjD1hBHOtvorb45VIb3AYb+UvIxEF4qL+5y3EyMZ1SpS3WHiQ09Z4f4jMJOt5nxfIpHc1scX4r6QAqcsws+fQiHWQ48BUW2aoJfesM5GfjFSQADs6tamOx+ddPRu+B+G+I9CX3Z8yhQvR0/54lgvrMxTlpbs+aAdlH8KWSYuaDYYQqOfR8HEjEwVLxymgnudQ/XqSbSTp2KlRrpF3EOn6zSssd5U1iWPnhmxNB6AE8zG97D5tAcGYB9Bn1zcfuuedUOCnLdMHzcpV8qhdFyxEkU1x3XiG9ag0iEwl751ciiKIZMmRrzg0SDhkUb+47ZtDVlwVG5M949jOBiLszghxs34ATXz7Qvq/QA82utEmZpoiS7tPF9pkm4jxXTVJI1U1hOHq4AWuPcnorjNqgecVeiDOAmlEFrUrYS/cUouFpLb4iJ2VbFW/J5XYMvuegkDplAMXX7hu2ibuXIMycgbfuujUZpkECVmYo8tCFZqHFWCR30t45J8C+cP8GSph2Y4v9x47nm56Qm5mNrK361xVTXao3pcxvVGuwDXNXEJqa6DPFW4El8QGDtbpAw3csU1jkU1XtlFLBfkokZq4+iSjwP8Yc2ZT7DpwaTXpPrpt9xGP3YHQAF6kLBwsGZAulBCBdtBneRwdutjH2G/X7a/be6V2Vzuqcsx0wBdeZ/L+4UqiIAAZ3Hn87kE3Jup5ud+Ovh3Fvpl6SMKQSIDlOwfuCTeCkEFmPodn/8h06oe1UC2GM+E5Ige2+mPsJxXbx33cPo7Yac7QZ601OU3+kvy+w+zSA1C0OBDOXKPwgx+H7IpV8Rvt18ZfjJ17u7RCBzeTOPu/PBoK4qIcugPkjjJgx4LnNoSy+Lc/nm6Gk/fRGFgnHBlGkQhqGSH8ERtET9vNYoz+VIV0LVsUzdqRYQtF/x7RNhtcSlezknxHMZtvYPw0I8e26oQZ0v2TDmUyWTf0zkp4sHU2e2k07Ige/96UpTHD19Xdpoymec+ShabPU+HzAVQJBgA9SQo8aMJZCssrBvuK0tg3fiHHiZbhrfGQjPOuVfWTxT73VvPixA4ja+bQcccb3IBshtPB6w46UdLHBIBbOqx5NT/Qq/GjsoAzA/Frq4t433i4eTv34M1gvOLPc6C1RQe3CNuPKiOw2iWqZy+33Hc6lJdyON60FanzpYbpu3O3v6K4EPbz/UqSYYY6x2UaLmBEO5GqJX6ZaEqsww2/ielgjGOiSO/vhIA8CX/dPAsYrU+ANvQ4qaOFVTqP1rx0CTnfHEf4b36OFxNnqP7OWj2DFbW6VzWp35H+sdbDG/0JYIjovkKUXVrEdmrcmZ4JyIRSvsibcm9RhMjN/AaMH0SG39P1KQXXre4F2uOiPabiysCYn1hB2h+meU2lFff25NzS1CnM6IvRdMxyafTi+FPN+NcaBFF+BEmwCkfsIkOsXrHPl5X/BYlb/0GMfv1BOFnbyhQJH0pa6Z/7O5fTPMs0euhtFUwlhn+X6LGSgOB1QwiHLbWPQOUwuftKLxMzQTkOlCZnFoNtmKb2p9m8bwhT9L8JDnSFiwXrGfLOzls1S589au1JqHpLE/84S6Vm2Qy8wxhf8Fqx/mEoXa5qnAyv9ecjvFZAuDv1gxHtcz5FDlA9Qw0QDEurrBnRtCeWfXq7ADpaby9h9MhgjwAtVlupgyEI5FoCHkFX3Her1mWhqLi/Z/JrHMe+1vdk8O3wHPWWHQrrWxpv7Ark9QJMyt6HrG8pc9Gnn9KNmJkyhkjKCae9rG5wPBZ8XFPSHqnHmudPn/eRSZezz1T3UXtXt8bEpBCA+DrpEt5v6qby0CKWpS2yv9XYRcpy/WdpkQpKMJW4CSeraSj0Ks76nsT5yrwE2zO8283JB/A0tOb+mQEAedWWLVbPkGXiPw5pmBMv0OB4ZC7AVZxcRqJ6DLjDy9iQgJoNHqeaR7nnw2ZlJztBFoXJOpZ4uqzdVrzRLRvnRFHaMbCbK5uVVWuKI/Ufz4ffRAzb/XHv+VbRylMKysTFizlYj9/LW52mun3p6sWvVCsWb5lWFgiCR8D4LsEkDk/5Nr7g6XDy0RPhVdnNxl2uVhYeft9IiY4mZkkbwE9z9rQ4mkRgsk2UKaP/mI0yw0XHyaioWcf8Au5+WMfW+e+r5s3KsndajZQHzF51zWFnml2SrdADfaAC6F/pwB+fif46XjjJ751Zhctp50wxkuvFW1ZYIgNBNyRS7W6P1pS/+pOWZd0iliFsNcPOXUlP6YmtwXcUAAAAAAAAAA=", base: "data:image/webp;base64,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" },
+  graphite: { arm: "data:image/webp;base64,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", base: "data:image/webp;base64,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" },
+  armShadow: "data:image/webp;base64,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",
+  baseShadow: "data:image/webp;base64,UklGRswEAABXRUJQVlA4WAoAAAAQAAAAdwAAdwAAQUxQSF8EAAANCQZtIznSydHx59y+IIjo/wSMP87CASrtioQNtG5aMA/tcmjJReQw3igX49GXFk+2bUuSJEmSiMx/zJUqgawlH0C6snbrQgvOGCImAIHDwplbUD/5pf8y0q8AAH/4FzwDMUAM9PAUw2gIIfbcMNgAVgxAjSeCwQyYpaElII8EDWsMwERAtGBPuoWBgf30YAUCZQ+C/QaaaUxmAplo0ijrMbSxibEMAsgiliLTU2iLGTRNQLs0hBZlj2CzBosGDS4fGkuTPGheIxvRpP3O7BJGGYk85NY0KyDBVpgBW6IH/GWXdYIWgOQjY9ZgoqWsOwPmw2BFSDANM7ZgeMWd4zBfy4RAxKUMY4OBrN0Klhk+6x0hNJrVpgUzDN/yIjeiGVtBIyALJgAYDbai2xzjA9WyKNNmYYhsLOvbwEs3ICwbCyoEW61mhsB6g2EfWHQTGjZLCSDLF4FJmQHGN0v3OdEAAFhgICwAmNCYGwBMCwwCrAHAaAGGGqyJOa/QABjYawBAli8QLEvDnPZFGixYgC8AAOwFLFiNZjodBoBhAQAAgAawUHODsCBhTAYWAACABTIhZnDYljGy9s8dGrC0jIh2+hdszQ1CwXbYJ2j6tAYCAAAAQmDNz0bT6TUaM4EBAAAASGNAY8pOxsUsTBstAAAAgEYjQ5acTVgylq1GAAAAAATrE5DzC6ExwJzTjEXD0MnVgllGZ5yYAYLl5NhguOJOumUEgnawtASMdsqJMcvCaOcKbe8QWGddW2Do66Bj7wSDs2kIwPQdzCxrIdZZKn72wbKj18Jq2sEdMDWM7GwHxCZzWllgbhBiueFkyA2nRYPs8ACrtixuqGiXxkEYNE03VC0ZdpYAQY3jnqktBquToS2Z0CwHw3o/gjbaudo0CGbv1tF1ZTC0ddJrAuLLsfubAIPRKYsRBOvwsAiNuUFaNKyd/AIZGM0ZC80KMpOD1yibDHaMDVyGJTYHF2KK6QNoAAAAwALIagxHFxCyPu0UbgB7W30wc1YXlDXHlWVlx7fwM1mGBbR/TBeyoPN0QcGwDKwBAIAWyEKY4XRokQHDAmQAADLAQu5UQ2DBApsGAGgCFixodtyxhAYLBoABCAAB0LiBEGABQ+DDAsDCCwaBNd1QWBAAwN8gA9EUAEBjN0Q0AYsJIJsJzKQMYGQEN8GGVkZD+BaYIYEFQyZm6IYBi5ZNaFkyxsIsIixrmNCYG0TT9FW2NAKAyQAYzcqm6SbmGuJTRgjWrDZpwTCyeVlzE4PFWvIJUQS2GhjDMK9Z6zYGjRirwYqQJhjGFrRFjNyrtXf6BC0Ar1kDa6x5p6/lGVrTrIB0qTBgWvOcDVgjG9G05GtrjBoPS80aLBqXAAFYLt4e8j+0mEFz+VgTI7SG9xm3aGxiLAMYmcSSx1CgD5ppTAYmE02a51BgYWBgC6YVCOR5alhjwJgA0eJhDEwMsLWG9tMeS4HJYDJiy+TRCaxmWFwMaZ6uIZh/o+Y/HAQAVlA4IEYAAABwBgCdASp4AHgAPrVaqlAnJSOioIgA4BaJaW7hdJAAT22IvEFRz2xF4gqOe2IvEFRz2xF4gqOe2IvEE2AA/v8Miw0AAAAA",
+};
+
+/* ------------------------------------------------------------------ layout
+ * Everything is a percentage of the cover square. The record is centered in it
+ * and as wide as it is; the arm's pivot sits in the empty top right corner.
+ */
+const RV_GEO = {
+  record: { x: 50, y: 50, r: 50 },
+  pivot: { x: 94, y: 7 },
+  armLength: 66,
+  restAngle: -5, // clear of the record's edge
+  grooveOuter: 0.965, // share of the record's radius
+  grooveInner: 0.42,
+  // Sprite boxes relative to the pivot: left, top, width, height.
+  arm: [-7, -10, 16, 79],
+  base: [-8, -8, 16, 16],
+  shadowPad: 4, // blank edge around the shadow sprites
+};
+
+/* Clockwise turn of the arm from hanging straight down, for a groove radius. */
+function rvArmAngle(progress) {
+  const { record, pivot, armLength: L, grooveOuter, grooveInner } = RV_GEO;
+  const dx = pivot.x - record.x;
+  const dy = record.y - pivot.y;
+  const d = Math.hypot(dx, dy);
+  const p = Math.min(1, Math.max(0, progress || 0));
+  const r = record.r * (grooveOuter + (grooveInner - grooveOuter) * p);
+  const toSpindle = Math.atan2(dx, dy);
+  const offset = Math.acos((d * d + L * L - r * r) / (2 * d * L));
+  return ((toSpindle - offset) * 180) / Math.PI;
+}
+
+/* The other way round: how far into the side the needle is at this angle. Below 0 it is off the record. */
+function rvArmProgress(angle) {
+  const { record, pivot, armLength: L, grooveOuter, grooveInner } = RV_GEO;
+  const a = (angle * Math.PI) / 180;
+  const r = Math.hypot(pivot.x - Math.sin(a) * L - record.x, pivot.y + Math.cos(a) * L - record.y) / record.r;
+  return (grooveOuter - r) / (grooveOuter - grooveInner);
+}
+
+/* ----------------------------------------------------------------- tonearm
+ * onDrag(degrees, progress) runs while the arm is moved by hand.
+ * onDrop(progress, cancelled) runs when the arm is let go: 0..1 on the record, null beside it.
+ * onTap() runs when it is only tapped.
+ * getLabel(progress) is the text shown next to the needle meanwhile.
+ */
+/* The end of a drag also counts as a click on whatever is under the mouse. */
+function rvSwallowClick() {
+  const swallow = (e) => (e.stopPropagation(), e.preventDefault());
+  addEventListener("click", swallow, true);
+  setTimeout(() => removeEventListener("click", swallow, true));
+}
+
+function rvCreateTonearm({ onDrop, onDrag, onTap, getLabel }) {
+  const { pivot, arm, base, shadowPad: pad, armLength: L } = RV_GEO;
+  const root = document.createElement("div");
+  root.className = "rv-tonearm";
+  const layer = (src, [l, t, w, h], extra = 0) => {
+    const img = document.createElement("img");
+    img.src = src;
+    img.alt = "";
+    img.draggable = false;
+    img.style.cssText =
+      `left:${pivot.x + l - extra}%;top:${pivot.y + t - extra}%;` +
+      `width:${w + extra * 2}%;height:${h + extra * 2}%;` +
+      `transform-origin:${((extra - l) / (w + extra * 2)) * 100}% ${((extra - t) / (h + extra * 2)) * 100}%`;
+    root.append(img);
+    return img;
+  };
+  const baseShadow = layer(RV_SPRITES.baseShadow, base, pad);
+  baseShadow.style.transform = "translate(3%, 3.6%)";
+  baseShadow.style.opacity = 0.5;
+  const foot = layer(RV_SPRITES.graphite.base, base);
+  const shadow = layer(RV_SPRITES.armShadow, arm, pad);
+  const metal = layer(RV_SPRITES.graphite.arm, arm);
+  const grip = document.createElement("div"); // wider than the arm, so it is easy to grab
+  grip.className = "rv-grip";
+  const GRIP = [-6.5, 4, 13, L + 6];
+  grip.style.cssText =
+    `left:${pivot.x + GRIP[0]}%;top:${pivot.y + GRIP[1]}%;width:${GRIP[2]}%;height:${GRIP[3]}%;` +
+    `transform-origin:50% ${(-GRIP[1] / GRIP[3]) * 100}%`;
+  const label = document.createElement("div");
+  label.className = "rv-time";
+  label.hidden = true;
+  root.append(grip, label);
+
+  // Heights above the record, in % of the square; the light comes from the upper left.
+  const PIVOT_HEIGHT = 2.6;
+  const LIFT_HEIGHT = 2.2;
+  const LIGHT = [0.62, 0.78];
+
+  let angle = RV_GEO.restAngle;
+  let lift = 1;
+  let target = angle;
+  let playing = false;
+  let frame = 0;
+  let last = 0;
+  let drag = null; // { from, moved, x, y, back }
+
+  const draw = () => {
+    grip.style.transform = `rotate(${angle.toFixed(3)}deg)`;
+    metal.style.transform = `rotate(${angle.toFixed(3)}deg) scale(${(1 + lift * 0.008).toFixed(4)})`;
+    // The shadow touches the needle on the groove and drifts away from it with
+    // height, so it is the arm's outline moved by two known points.
+    const a = (angle * Math.PI) / 180;
+    const p = [LIGHT[0] * PIVOT_HEIGHT, LIGHT[1] * PIVOT_HEIGHT];
+    const s = [
+      -Math.sin(a) * L + LIGHT[0] * lift * LIFT_HEIGHT,
+      Math.cos(a) * L + LIGHT[1] * lift * LIFT_HEIGHT,
+    ];
+    const v = [s[0] - p[0], s[1] - p[1]];
+    const turn = (Math.atan2(-v[0], v[1]) * 180) / Math.PI;
+    const w = arm[2] + pad * 2;
+    const h = arm[3] + pad * 2;
+    shadow.style.transform =
+      `translate(${((p[0] / w) * 100).toFixed(2)}%, ${((p[1] / h) * 100).toFixed(2)}%) ` +
+      `rotate(${turn.toFixed(3)}deg) scale(${(Math.hypot(...v) / L).toFixed(4)})`;
+    shadow.style.opacity = (0.62 - lift * 0.2).toFixed(3);
+  };
+
+  const step = (now) => {
+    const dt = Math.min(0.05, (now - last) / 1000 || 0.016);
+    last = now;
+    const gap = target - angle;
+    // Like a cueing lever: up, across, then down.
+    const mustMove = !drag && Math.abs(gap) > 0.6;
+    const wantLift = drag || mustMove ? 1 : playing ? 0 : 0.5;
+    lift += (wantLift - lift) * (1 - Math.exp(-dt * (wantLift ? 9 : 5)));
+    if (Math.abs(wantLift - lift) < 0.002) lift = wantLift;
+    if (drag) angle += gap * (1 - Math.exp(-dt * 30));
+    else if (!mustMove) angle = lift < 0.05 ? target : angle + gap * (1 - Math.exp(-dt * 6));
+    else if (lift > 0.8) angle += Math.sign(gap) * Math.min(Math.abs(gap), Math.max(2, Math.abs(gap) * 3.2) * dt);
+    draw();
+    const settled = lift === wantLift && Math.abs(target - angle) < 0.01;
+    if (settled) angle = target;
+    frame = settled ? 0 : requestAnimationFrame(step);
+  };
+
+  const wake = () => {
+    if (frame) return;
+    last = performance.now();
+    frame = requestAnimationFrame(step);
+  };
+
+  /* ---- moving the arm by hand ---- */
+  const pointerAngle = (e) => {
+    const box = root.getBoundingClientRect();
+    const dx = e.clientX - (box.left + (box.width * pivot.x) / 100);
+    const dy = e.clientY - (box.top + (box.height * pivot.y) / 100);
+    return (Math.atan2(-dx, dy) * 180) / Math.PI;
+  };
+  const onRecord = (a) => {
+    const p = rvArmProgress(a);
+    return p < -0.03 ? null : Math.min(1, Math.max(0, p));
+  };
+  const letGo = (dropped) => {
+    if (!drag) return;
+    const { moved, back } = drag;
+    drag = null;
+    label.hidden = true;
+    root.classList.remove("rv-held");
+    rvSwallowClick();
+    const progress = onRecord(target);
+    if (dropped && moved) {
+      playing = progress !== null;
+      target = playing ? rvArmAngle(progress) : RV_GEO.restAngle;
+    } else target = back;
+    wake();
+    if (moved) onDrop(progress, !dropped);
+    else if (dropped) onTap();
+  };
+  grip.addEventListener("pointerdown", (e) => {
+    if (e.button) return;
+    e.preventDefault();
+    try { grip.setPointerCapture(e.pointerId); } catch {}
+    drag = { from: angle - pointerAngle(e), moved: false, x: e.clientX, y: e.clientY, back: target };
+    target = angle;
+    root.classList.add("rv-held");
+    wake();
+  });
+  grip.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 4) drag.moved = true;
+    if (!drag.moved) return;
+    const before = target;
+    target = Math.min(rvArmAngle(1), Math.max(RV_GEO.restAngle, drag.from + pointerAngle(e)));
+    onDrag(target - before, onRecord(target));
+    const a = (target * Math.PI) / 180;
+    label.hidden = false;
+    label.textContent = getLabel(onRecord(target));
+    label.style.left = `${pivot.x - Math.sin(a) * L}%`;
+    label.style.top = `${pivot.y + Math.cos(a) * L}%`;
+    wake();
+  });
+  grip.addEventListener("pointerup", () => letGo(true));
+  grip.addEventListener("pointercancel", () => letGo(false));
+  grip.addEventListener("lostpointercapture", () => letGo(false));
+
+  draw();
+  return {
+    element: root,
+    grip,
+    /* "graphite", "silver" or "off" */
+    setFinish(finish) {
+      root.hidden = finish === "off";
+      if (root.hidden) return;
+      foot.src = RV_SPRITES[finish].base;
+      metal.src = RV_SPRITES[finish].arm;
+    },
+    /* progress 0..1; the arm waits on its rest while paused */
+    update(progress, isPlaying) {
+      if (drag) return;
+      const nextTarget = isPlaying && progress !== null ? rvArmAngle(progress) : RV_GEO.restAngle;
+      if (nextTarget === target && isPlaying === playing) return;
+      target = nextTarget;
+      playing = isPlaying && progress !== null;
+      wake();
+    },
+    getPose: () => ({ angle, lift, target }),
+  };
+}
+
+/* -------------------------------------------------------------- background
+ * The artwork itself, blurred until only its colors are left and evened out so
+ * that Spotify's white and grey text stays readable on it.
+ */
+const RV_MAX_LIGHT = 0.15; // relative luminance: white text keeps a contrast of 5 to 1
+
+/* The main colors of some pixels, strongest first, at least 50 degrees of hue apart. */
+function rvMainColors(data) {
+  const bins = Array.from({ length: 36 }, () => [0, 0, 0, 0]);
+  let total = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    const [r, g, b] = data.subarray(i, i + 3);
+    const spread = Math.max(r, g, b) - Math.min(r, g, b);
+    if (spread < 24) continue;
+    const w = spread ** 1.4;
+    const bin = bins[Math.floor(rvHue(r, g, b) / 10) % 36];
+    bin[0] += r * w; bin[1] += g * w; bin[2] += b * w; bin[3] += w;
+    total += w;
+  }
+  const near = (k) => [-2, -1, 0, 1, 2].map((d) => bins[(k + d + 36) % 36]);
+  const peaks = bins
+    .map((_, k) => {
+      const sum = near(k).reduce((a, b) => a.map((v, z) => v + b[z]), [0, 0, 0, 0]);
+      return { share: sum[3] / Math.max(1, total), rgb: sum.slice(0, 3).map((v) => v / Math.max(1, sum[3])) };
+    })
+    .sort((a, b) => b.share - a.share);
+  const found = [];
+  for (const p of peaks) {
+    if (p.share < 0.05 || found.length === 3) break;
+    p.hue = rvHue(...p.rgb);
+    if (found.every((f) => rvHueGap(f.hue, p.hue) >= 50)) found.push(p);
+  }
+  // Too few colored pixels to call it a color of the picture
+  return total / (data.length / 4) < 12 ? [] : found;
+}
+function rvHue(r, g, b) {
+  const high = Math.max(r, g, b);
+  const d = high - Math.min(r, g, b) || 1;
+  return (60 * (high === r ? (g - b) / d + 6 : high === g ? (b - r) / d + 2 : (r - g) / d + 4)) % 360;
+}
+const rvHueGap = (a, b) => 180 - Math.abs(180 - Math.abs(a - b));
+
+/* Draws the background onto a new canvas. Returns null if the artwork can't be read. */
+function rvPaintBackground(cover, record) {
+  const N = 128;
+  const make = (size) => {
+    const c = document.createElement("canvas");
+    c.width = c.height = size;
+    return [c, c.getContext("2d", { willReadFrequently: true })];
+  };
+  // White, black and grey areas are made see-through before the blur, so they don't wash the colors out.
+  const read = (source, inset) => {
+    const FINE = 400; // large enough to keep thin strokes of color apart from the white between them
+    const [sharp, sharpCtx] = make(FINE);
+    const w = source.naturalWidth || source.width;
+    sharpCtx.imageSmoothingQuality = "high";
+    sharpCtx.drawImage(source, w * inset, w * inset, w * (1 - 2 * inset), w * (1 - 2 * inset), 0, 0, FINE, FINE);
+    const px = sharpCtx.getImageData(0, 0, FINE, FINE);
+    const colors = rvMainColors(px.data);
+    for (let i = 0; i < px.data.length; i += 4) {
+      const [r, g, b] = px.data.subarray(i, i + 3);
+      px.data[i + 3] = 14 + 241 * Math.min(1, ((Math.max(r, g, b) - Math.min(r, g, b)) / 150) ** 1.4);
+    }
+    sharpCtx.putImageData(px, 0, 0);
+    const [, ctx] = make(N);
+    ctx.filter = "blur(11px)";
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(sharp, 0, 0, N, N);
+    ctx.filter = "none";
+    return { ctx, colors, image: ctx.getImageData(0, 0, N, N) };
+  };
+  const colorfulness = ({ data }) => {
+    let sum = 0;
+    for (let i = 0; i < data.length; i += 4) sum += Math.max(data[i], data[i + 1], data[i + 2]) - Math.min(data[i], data[i + 1], data[i + 2]);
+    return sum / (data.length / 4) / 255;
+  };
+  let image;
+  let usesRecord = false;
+  try {
+    let art = read(cover, 0);
+    let colors = art.colors;
+    // A cover with a single color, or none, borrows the rest from the record.
+    if (colors.length < 2) {
+      usesRecord = true;
+      const other = record && read(record, 0.15);
+      if (other && colorfulness(art.image) < 0.06 && colorfulness(other.image) > colorfulness(art.image)) {
+        art = other;
+        colors = other.colors;
+      } else if (other) {
+        colors = [...colors, ...other.colors.filter((c) => colors.every((f) => rvHueGap(f.hue, c.hue) >= 50))].slice(0, 2);
+      }
+    }
+    image = art.image;
+    // The window shows only the middle of the canvas. A main color that is missing there gets a soft area of its own.
+    const [x0, x1, y0, y1] = [0.17, 0.83, 0.3, 0.7].map((v) => Math.round(v * N));
+    const shown = (hue) => {
+      let n = 0;
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+        const [r, g, b] = image.data.subarray((y * N + x) * 4, (y * N + x) * 4 + 3);
+        if (Math.max(r, g, b) - Math.min(r, g, b) > 18 && rvHueGap(rvHue(r, g, b), hue) < 35) n += 1;
+      }
+      return n / ((x1 - x0) * (y1 - y0));
+    };
+    const spots = [[0.24, 0.3, 0.4], [0.84, 0.62, 0.26]];
+    for (const { hue, rgb } of colors) {
+      if (!spots.length || shown(hue) >= 0.16) continue;
+      const [x, y, r] = spots.shift().map((v) => v * N);
+      const color = rgb.map(Math.round).join(" ");
+      const glow = art.ctx.createRadialGradient(x, y, 0, x, y, r);
+      glow.addColorStop(0, `rgb(${color})`);
+      glow.addColorStop(0.35, `rgb(${color} / .85)`);
+      glow.addColorStop(1, `rgb(${color} / 0)`);
+      art.ctx.fillStyle = glow;
+      art.ctx.fillRect(0, 0, N, N);
+    }
+    image = art.ctx.getImageData(0, 0, N, N);
+  } catch {
+    return null;
+  }
+  const { data } = image;
+  const toLinear = (c) => ((c /= 255) <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  const toByte = (c) => 255 * (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055);
+  const luma = (r, g, b) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  // Pale colors gain the most; true greys stay grey.
+  const boost = (rgb) => {
+    const high = Math.max(...rgb);
+    const s = (high - Math.min(...rgb)) / Math.max(0.0001, high);
+    return 1 + Math.min(1, Math.max(0, (s - 0.03) / 0.09)) * (1.5 / Math.sqrt(s + 0.02) - 0.6);
+  };
+  let brightest = 0.001;
+  const pixels = [];
+  for (let i = 0; i < data.length; i += 4) {
+    const rgb = [toLinear(data[i]), toLinear(data[i + 1]), toLinear(data[i + 2])];
+    const y = luma(...rgb);
+    brightest = Math.max(brightest, y);
+    pixels.push([rgb, y]);
+  }
+  const average = [0, 0, 0];
+  pixels.forEach(([rgb, y], k) => {
+    const saturation = boost(rgb);
+    const vivid = rgb.map((c) => Math.max(0, y + (c - y) * saturation));
+    // Darkened yellow and orange look like mud, so they lean towards red.
+    if (vivid[0] > vivid[1] && vivid[1] > vivid[2]) vivid[1] -= (vivid[1] - vivid[2]) * 0.5;
+    const to = RV_MAX_LIGHT * Math.max(0.22, (y / brightest) ** 0.5);
+    const scale = to / Math.max(0.0005, luma(...vivid));
+    vivid.forEach((c, z) => {
+      data[k * 4 + z] = toByte(Math.min(1, c * scale));
+      average[z] += data[k * 4 + z] / pixels.length;
+    });
+    data[k * 4 + 3] = 255;
+  });
+  const [small, smallCtx] = make(N);
+  smallCtx.putImageData(image, 0, 0);
+  const SIZE = 512;
+  const [canvas, ctx] = make(SIZE);
+  ctx.imageSmoothingQuality = "high";
+  ctx.filter = "blur(6px)";
+  ctx.drawImage(small, -24, -24, SIZE + 48, SIZE + 48);
+  // A trace of noise, or dark gradients show bands.
+  const out = ctx.getImageData(0, 0, SIZE, SIZE);
+  for (let i = 0; i < out.data.length; i += 4) {
+    const n = (Math.random() - 0.5) * 3;
+    for (let z = 0; z < 3; z++) out.data[i + z] += n;
+  }
+  ctx.putImageData(out, 0, 0);
+  return { canvas, usesRecord, average: `rgb(${average.map(Math.round).join(" ")})` };
+}
+
+function rvLoadArtwork(url) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => resolve(img);
+    img.onerror = async () => {
+      // A copy cached from an ordinary <img> may not be readable, so ask for a fresh one.
+      if (img.src.startsWith("blob:")) return resolve(null);
+      try {
+        img.src = URL.createObjectURL(await (await fetch(url, { cache: "reload" })).blob());
+      } catch {
+        resolve(null);
+      }
+    };
+    img.src = url;
+  });
+}
+
+async function rvLoadFirst(urls) {
+  for (const url of new Set(urls)) {
+    const img = /^(https?|blob|data):/.test(url) && (await rvLoadArtwork(url));
+    if (img) return img;
+  }
+  return null;
+}
+
+/* ------------------------------------------------------------ record size
+ * The record may grow past the cover's square, but not over anything Spotify
+ * shows around it. Returns a box in viewport pixels.
+ */
+const RV_GROW = 1.35;
+const RV_GROW_BOTH = 1.15;
+const RV_STRETCH = 1.3; // a photo is enlarged at most this much, but never drawn smaller than Spotify's cover
+const RV_BOTH_SHIFT = 0.66; // how far the record is out of its sleeve, as a share of its width
+
+/* How far the arm on its rest reaches past the record's right edge, as a share of its width */
+const RV_HAND_GAIN = 1.6; // the record turns this much more than the mouse
+const RV_TURN_SECONDS = 15; // of the song, per turn of the mouse
+const RV_ARM_SPIN = 100; // degrees the record turns per degree of the arm
+const RV_ARM_REACH = 0.045;
+
+function rvFreeBox(img, root, host, both, arm, inPanel, px = Infinity) {
+  const cover = img.getBoundingClientRect();
+  const wide = (both ? 1 + RV_BOTH_SHIFT : 1);
+  const reach = arm ? RV_ARM_REACH : 0;
+  const area = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+  for (let el = host; el; el = el === root ? null : el.parentElement) {
+    if (el !== root && (el.hasAttribute("data-rv-frame") || getComputedStyle(el).overflow === "visible")) continue;
+    const r = el.getBoundingClientRect();
+    area.left = Math.max(area.left, r.left);
+    area.top = Math.max(area.top, r.top);
+    area.right = Math.min(area.right, r.right);
+    area.bottom = Math.min(area.bottom, r.bottom);
+  }
+  // The panel has a scrollbar over its right edge.
+  const gap = inPanel ? 12 : Math.max(6, Math.min(20, cover.width * 0.025));
+  const hits = (a, b, pad) => a.left < b.right + pad && a.right > b.left - pad && a.top < b.bottom + pad && a.bottom > b.top - pad;
+  // Hidden controls count too, so the record keeps its size when they come and go.
+  const others = [];
+  for (const el of root.querySelectorAll("*")) {
+    if (host.contains(el) || el.contains(host) || el.closest(".rv-bg")) continue;
+    const text = [...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim());
+    const sticky = getComputedStyle(el).position === "sticky"; // a header the record would slide under
+    if (!sticky && !text && !el.matches("img, video, button, svg, input")) continue;
+    let r = el.getBoundingClientRect();
+    if (text && !sticky) {
+      // The words, not the full-width box around them
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      r = range.getBoundingClientRect();
+    }
+    if (r.width && r.height && !hits(cover, r, -1)) others.push(r);
+  }
+  // The playback bar, which themes may float over the page
+  for (const el of document.querySelectorAll('[data-testid="now-playing-bar"], [data-testid="now-playing-widget"]')) {
+    const r = el.getBoundingClientRect();
+    if (r.width && !root.contains(el) && !el.contains(root) && !hits(cover, r, -1)) others.push(r);
+  }
+  const cx = cover.left + cover.width / 2;
+  const cy = cover.top + cover.height / 2;
+  const drift = cover.height * 0.25;
+  const sharp = Math.max(1, (px * RV_STRETCH) / devicePixelRatio / cover.height);
+  for (let k = Math.min(sharp, both ? RV_GROW_BOTH : RV_GROW); k * wide > 0.6; k -= 0.02) {
+    const height = cover.height * k;
+    const width = height * (wide + reach);
+    // The record keeps the cover's middle line, unless the arm needs a little of the room on its left.
+    const left = Math.max(area.left + gap, Math.min(cx - (height * wide) / 2, area.right - gap - width));
+    if (left + width > area.right - gap + 0.5 || Math.abs(left + (height * wide) / 2 - cx) > height * reach + 1) continue;
+    for (let move = 0; move <= drift; move += 6) {
+      for (const top of [cy - height / 2 - move, cy - height / 2 + move]) {
+        const box = { left, top, right: left + width, bottom: top + height, width, height };
+        if (top < area.top + gap || box.bottom > area.bottom - gap) continue;
+        if (!others.some((r) => hits(box, r, Math.min(gap, 8)))) return { ...box, side: Math.min(24, left - area.left, area.right - box.right) };
+      }
+    }
+  }
+  const height = cover.height / (wide + reach);
+  return { left: cover.left, top: cy - height / 2, width: cover.width, height, side: 0 };
+}
+
+/* -------------------------------------------------- finding Spotify's cover
+ * Spotify's class names are hashed anew in most releases, so the cover is
+ * recognised by what it is: a large square image, inside full screen or the
+ * Now Playing panel, showing the playing track's artwork.
+ */
+const RV_SURFACES = [
+  // Full screen, with or without lyrics. Newer builds only keep the inner class, if that.
+  { name: "fullscreen", find: () => document.querySelector(".Root__cinema-view") || document.querySelector(".over-cinema-scroll")?.parentElement },
+  {
+    name: "panel",
+    find: () =>
+      document.querySelector("aside.NowPlayingView") ||
+      document.querySelector("aside#Desktop_PanelContainer_Id") ||
+      document.querySelector(".Root__right-sidebar aside"),
+  },
+];
+const RV_COVER_MARKERS =
+  '[data-testid="cover-art-slot"], [data-testid="track-visual-enhancement"], .main-nowPlayingView-coverArt';
+const RV_MIN_COVER = 120;
+
+/* The last 24 characters name the artwork; what is before them is the size. */
+function rvArtId(url) {
+  return /(?:image[/:])([0-9a-f]{40})/i.exec(url || "")?.[1].slice(16).toLowerCase() || null;
+}
+
+function rvCurrentTrack() {
+  const item = Spicetify.Player.data?.item || Spicetify.Player.data?.track;
+  if (!item) return null;
+  const meta = item.metadata || {};
+  const urls = [meta.image_xlarge_url, meta.image_large_url, meta.image_url, ...(item.images || []).map((i) => i.url)].filter(Boolean).map((u) => u.replace("spotify:image:", "https://i.scdn.co/image/"));
+  return { uri: item.uri, urls, artIds: new Set(urls.map(rvArtId).filter(Boolean)) };
+}
+
+function rvIsCover(img, track, min) {
+  // Not aria-hidden: Spotify may hide the cover from screen readers only, as it is decoration.
+  if (img.closest(".rv-overlay") || !img.checkVisibility({ visibilityProperty: true })) return false;
+  const id = rvArtId(img.currentSrc || img.src);
+  if (!(id ? track.artIds.has(id) : track.urls.includes(img.src) || img.closest(RV_COVER_MARKERS))) return false;
+  const { width: w, height: h } = img.getBoundingClientRect();
+  return w >= min && Math.abs(w / h - 1) < 0.06;
+}
+
+function rvFindCover(track) {
+  const [fullscreen, panel] = RV_SURFACES.map((s) => s.find());
+  const inside = (root, surface) => {
+    const covers = root ? [...root.querySelectorAll("img")].filter((i) => rvIsCover(i, track, RV_MIN_COVER)) : [];
+    // More than one while Spotify slides between songs: the one in use comes first.
+    const img = covers.find((i) => !i.closest('[inert], [aria-hidden="true"]')) || covers[0];
+    return img ? { surface, root, img } : null;
+  };
+  return inside(fullscreen, "fullscreen") || rvFindBigCover(track, panel) || inside(panel, "panel");
+}
+
+/* Full screen again, for builds that rename even the classes above: nothing but
+ * full screen shows the playing cover this large outside the main page. */
+function rvFindBigCover(track, panel) {
+  const min = Math.max(240, innerHeight * 0.35);
+  for (const img of document.images) {
+    if (panel?.contains(img) || img.closest('#main-view, .Root__main-view, [role="dialog"], [aria-modal="true"]')) continue;
+    if (!rvIsCover(img, track, min)) continue;
+    let root = img.parentElement;
+    // The pane that fills the window, not a scrolled list or a row inside it
+    const small = (el) => el.offsetWidth < innerWidth * 0.8 || el.offsetHeight < innerHeight * 0.8 || el.offsetHeight > innerHeight + 4;
+    while (root.parentElement !== document.body && small(root)) root = root.parentElement;
+    // Spotify's own color lies behind the cover's part of the view, so the surface has to hold both
+    const painted = img.closest('[style*="--cinema-mode-bg-color"]');
+    if (painted?.contains(root)) root = painted;
+    return { surface: "fullscreen", root, img };
+  }
+  return null;
+}
+
+/* ------------------------------------------------------------------ styles */
+const RV_CSS = `
+/* Spotify's own cover and the card around it, while the record is in its place */
+img[data-rv-cover] { opacity: 0 !important; }
+[data-rv-frame] { background: none !important; box-shadow: none !important; overflow: visible !important; }
+[data-rv-frame]::before, [data-rv-frame]::after { display: none !important; }
+
+/* --rv-s is the record's width, --rv-x how far it is moved out of the sleeve */
+.rv-overlay { position: absolute; z-index: 1; pointer-events: none; overflow-x: clip; overflow-y: visible; }
+.rv-overlay.rv-smooth, .rv-smooth > :is(.rv-record, .rv-tonearm, .rv-sleeve) {
+  transition: left .55s cubic-bezier(.3, 0, .1, 1), top .55s cubic-bezier(.3, 0, .1, 1), width .55s cubic-bezier(.3, 0, .1, 1), height .55s cubic-bezier(.3, 0, .1, 1), opacity .4s; }
+.rv-record, .rv-tonearm { position: absolute; top: 0; left: var(--rv-x); width: var(--rv-s); height: var(--rv-s); }
+.rv-record { isolation: isolate; border-radius: 50%; pointer-events: auto; cursor: grab; touch-action: none; }
+.rv-turning .rv-record { cursor: grabbing; }
+.rv-record:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.rv-sleeve { position: absolute; left: var(--rv-side); top: 0; width: var(--rv-s) !important; height: var(--rv-s) !important; max-width: none; margin: 0; object-fit: cover; border-radius: 4px; opacity: 0;
+  box-shadow: calc(var(--rv-s) * .012) calc(var(--rv-s) * .016) calc(var(--rv-s) * .06) rgb(0 0 0 / .55); }
+.rv-both .rv-sleeve { opacity: 1; pointer-events: auto; cursor: pointer; }
+.rv-tonearm[hidden], .rv-empty > :not(.rv-more) { display: none; }
+/* Its inner line keeps a black record visible on Spotify's dark panel. */
+.rv-record::before { content: ""; position: absolute; inset: 0; border-radius: 50%;
+  z-index: 1; pointer-events: none; box-shadow: calc(var(--rv-s) * .012) calc(var(--rv-s) * .016) calc(var(--rv-s) * .04) rgb(0 0 0 / .5), inset 0 0 0 1px rgb(255 255 255 / .14); }
+.rv-disc { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50%; will-change: transform; }
+/* A trace of light from the upper left, as on the tonearm. More of it washes the photo out. It stays still while the record turns. */
+.rv-record::after { content: ""; position: absolute; inset: 0; border-radius: 50%; mix-blend-mode: screen;
+  background: conic-gradient(from -45deg, rgb(255 250 242 / .05), transparent 9%, transparent 41%, rgb(235 242 255 / .03) 50%, transparent 59%, transparent 91%, rgb(255 250 242 / .05));
+  mask: radial-gradient(closest-side, transparent 35%, #000 38%); }
+.rv-tonearm + .rv-credit { text-shadow: 0 0 4px rgb(0 0 0 / .8); }
+.rv-host-drop .rv-record { outline: 2px dashed #fff; outline-offset: 2px; border-radius: 50%; }
+.rv-tonearm img, .rv-grip, .rv-time { position: absolute; }
+.rv-grip { pointer-events: auto; cursor: grab; touch-action: none; }
+.rv-held .rv-grip { cursor: grabbing; }
+.rv-time { transform: translate(-50%, 14px); padding: 3px 8px; border-radius: 4px; background: rgb(0 0 0 / .8); color: #fff;
+  font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rv-time[hidden] { display: none; }
+.rv-tonearm img { max-width: none; user-select: none; will-change: transform; }
+
+.rv-credit { position: absolute; right: var(--rv-side); bottom: 0; width: min-content; min-width: 70px; text-align: right;
+  font-size: 9px; line-height: 1.2; color: #fff; opacity: .55; pointer-events: auto; text-decoration: none; }
+.rv-credit:hover, .rv-credit:focus-visible { opacity: 1; text-decoration: underline; }
+
+.rv-more { position: absolute; left: var(--rv-side, 0); top: 0; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%;
+  display: grid; place-items: center; background: rgb(0 0 0 / .55); color: #fff; cursor: pointer;
+  pointer-events: auto; opacity: 0; transition: opacity .15s; }
+[data-rv-host]:hover .rv-overlay:not(.rv-idle) .rv-more, .rv-more:focus-visible, .rv-more[aria-expanded="true"] { opacity: 1; }
+.rv-more:hover { background: rgb(0 0 0 / .8); }
+
+.rv-menu { position: fixed; z-index: 10000; width: 248px; padding: 4px; border-radius: 4px; box-sizing: border-box;
+  background: #282828; color: #eaeaea; box-shadow: 0 16px 24px rgb(0 0 0 / .3), 0 6px 8px rgb(0 0 0 / .2);
+  font-size: 14px; line-height: 20px; }
+.rv-menu button { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%;
+  padding: 10px 12px; border: 0; border-radius: 2px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.rv-menu button:hover:not(:disabled), .rv-menu button:focus-visible { background: rgb(255 255 255 / .1); outline: none; }
+.rv-menu button:disabled { opacity: .4; cursor: default; }
+.rv-setup { right: 24px; bottom: 104px; padding: 8px; z-index: 9999; }
+.rv-setup p { color: #eaeaea; }
+.rv-setup div { display: flex; gap: 8px; padding: 4px 8px 8px; }
+.rv-setup button { justify-content: center; padding: 6px 12px; border-radius: 999px; font-weight: 700; }
+.rv-setup button:first-child { background: #fff; color: #000; }
+.rv-setup button:first-child:hover:not(:disabled) { background: #f0f0f0; }
+.rv-menu hr { height: 1px; margin: 0; border: 0; background: rgb(255 255 255 / .1); }
+.rv-menu button span { color: #b3b3b3; }
+.rv-menu svg { flex: none; color: #1ed760; }
+.rv-menu p { margin: 0; padding: 8px 12px; color: #b3b3b3; font-size: 13px; line-height: 18px; }
+.rv-menu form p { padding: 0 0 10px; }
+.rv-menu form p:last-child { padding: 12px 0 0; }
+.rv-menu a { color: inherit; text-decoration: underline; }
+.rv-menu form { padding: 10px 12px 12px; }
+.rv-menu label { display: block; margin-bottom: 8px; }
+.rv-menu input { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #7c7c7c; border-radius: 4px;
+  background: #121212; color: #fff; font: inherit; }
+.rv-menu input:focus { border-color: #fff; outline: none; }
+.rv-menu form button { justify-content: center; margin-top: 10px; padding: 6px 12px; border-radius: 999px; background: #fff; color: #000; font-weight: 700; }
+.rv-menu form button:hover:not(:disabled), .rv-menu form button:focus-visible { background: #f0f0f0; outline: 2px solid #fff; outline-offset: 2px; }
+
+/* Album colors behind Spotify's own full screen and panel */
+[data-rv-tint] { isolation: isolate; }
+[data-rv-clear] { background: none !important; }
+/* Full screen has an empty layer of its own for Spotify's color. */
+[data-rv-tint="fullscreen"] [style*="--cinema-mode-bg-color"], [data-rv-tint="fullscreen"][style*="--cinema-mode-bg-color"],
+[data-rv-tint="fullscreen"] [style*="--cinema-mode-bg-color"] > div:empty, [data-rv-tint="fullscreen"][style*="--cinema-mode-bg-color"] > div:empty:not(.rv-bg) { background: none !important; }
+[data-rv-clear-before]::before, [data-rv-clear-after]::after { background: none !important; }
+.rv-bg { position: absolute; inset: 0; z-index: -1; overflow: hidden; border-radius: inherit; pointer-events: none; container-type: size; background: #0c0c0c; }
+[data-rv-tint="panel"] > .rv-bg { filter: brightness(.68); } /* small grey text here */
+.rv-bg::after { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent 55%, rgb(0 0 0 / .35)); }
+.rv-bg div { position: absolute; inset: 0; animation: rv-in 1.2s ease both; }
+.rv-bg canvas { position: absolute; left: 50%; top: 50%; width: 150cqmax; height: 150cqmax; margin: -75cqmax 0 0 -75cqmax; animation: rv-drift 38s ease-in-out infinite alternate; }
+.rv-bg canvas + canvas { opacity: .22; animation-duration: 53s; animation-direction: alternate-reverse; }
+.rv-bg:not(.rv-playing) canvas { animation-play-state: paused; }
+@keyframes rv-in { from { opacity: 0; } }
+/* A slow sway: a full turn would mix opposite colors into grey. */
+@keyframes rv-drift { from { transform: rotate(-22deg); } to { transform: rotate(22deg) scale(1.12); } }
+@media (prefers-reduced-motion: reduce) { .rv-bg canvas { animation: none; } .rv-smooth, .rv-smooth > * { transition: none !important; } }
+[data-rv-tint] { --section-background-base: rgb(255 255 255 / .08); --background-tinted-base: rgb(255 255 255 / .08); }
+/* the panel's header stays opaque once text scrolls under it */
+[data-rv-tint] [data-npv-root] > :first-child { --background-base: var(--rv-head); }
+`;
+
+/* -------------------------------------------------------------------- main */
+function createRealVinylUI(engine) {
+  const TINT_KEY = "tint";
+  const store = engine.settings;
+  let tintOn = store.get(TINT_KEY) !== "off";
+  const ARM_LOOKS = ["silver", "graphite", "off"];
+  let armLook = ARM_LOOKS.includes(store.get("arm")) ? store.get("arm") : "silver";
+  let vinylOn = store.get("vinyl") !== "off";
+  let mounted = null; // { surface, root, img, host, frames }
+  let both = store.get("view") === "both"; // the record together with its cover
+  let held = null; // where the arm was dropped, until Spotify catches up
+  let colorsFor = "";
+  let menu = null;
+
+  const style = document.createElement("style");
+  style.id = "rv-style";
+  style.textContent = RV_CSS;
+  document.head.append(style);
+
+  const overlay = document.createElement("div");
+  overlay.className = "rv-overlay";
+  const record = document.createElement("div");
+  record.className = "rv-record";
+  record.append(engine.element);
+  record.tabIndex = 0;
+  record.setAttribute("role", "button");
+  const sleeve = document.createElement("img");
+  sleeve.className = "rv-sleeve";
+  sleeve.alt = "";
+  sleeve.draggable = false;
+  const clock = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
+  /* Spotify's own progress bar follows the hand. It only moves when the song jumps, so the song,
+   * silent meanwhile, jumps along a few times a second. */
+  const live = { timer: 0, at: 0, to: 0, moved: false };
+  const showPosition = (ms) => {
+    live.to = Math.round(ms);
+    if (live.timer) return;
+    live.timer = setTimeout(() => {
+      live.timer = 0;
+      live.at = performance.now();
+      live.moved = true;
+      Spicetify.Player.seek(live.to);
+    }, Math.max(0, 200 - (performance.now() - live.at)));
+  };
+  const stopShowing = () => {
+    clearTimeout(live.timer);
+    const { moved } = live;
+    Object.assign(live, { timer: 0, moved: false });
+    return moved;
+  };
+  // Stop just short of the end, or letting go there skips the song.
+  const armTime = (progress) => {
+    const duration = Spicetify.Player.getDuration();
+    return Math.round(Math.max(0, Math.min(progress * duration, duration - 2000)));
+  };
+  let lifted = null;
+  const tonearm = rvCreateTonearm({
+    // Lifted off the record, so it is silent until the arm is let go
+    onDrag(degrees, progress) {
+      const player = Spicetify.Player;
+      if (!lifted) {
+        lifted = { wasPlaying: player.isPlaying(), start: player.getProgress() };
+        if (lifted.wasPlaying) player.pause();
+      }
+      engine.push(degrees * RV_ARM_SPIN);
+      if (progress !== null) showPosition(armTime(progress));
+    },
+    // As with a tap on Spotify's own button. The arm lifts and swings back by itself.
+    onTap: () => Spicetify.Player.togglePlay(),
+    getLabel: (progress) => (progress === null ? "Pause" : clock(progress * Spicetify.Player.getDuration())),
+    onDrop(progress, cancelled) {
+      const player = Spicetify.Player;
+      const { wasPlaying, start } = lifted;
+      const moved = stopShowing();
+      lifted = null;
+      if (cancelled) {
+        if (moved) player.seek(start);
+        if (wasPlaying) player.play();
+        return;
+      }
+      held = { progress, until: performance.now() + 1500 };
+      if (progress === null) return void (moved && player.seek(start));
+      player.seek(armTime(progress));
+      if (!player.isPlaying()) player.play();
+    },
+  });
+  tonearm.setFinish(armLook);
+  const credit = document.createElement("a");
+  credit.className = "rv-credit";
+  credit.target = "_blank";
+  credit.rel = "noopener noreferrer";
+  credit.textContent = "Data provided by Discogs";
+  const more = document.createElement("button");
+  more.className = "rv-more";
+  more.type = "button";
+  more.setAttribute("aria-label", "Real Vinyl options");
+  more.setAttribute("aria-haspopup", "menu");
+  more.setAttribute("aria-expanded", "false");
+  more.innerHTML =
+    '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="8" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="13" cy="8" r="1.5"/></svg>';
+  overlay.append(record, sleeve, tonearm.element, credit, more);
+  // The cover underneath is often a link; the add-on's own controls are not.
+  for (const el of [more, credit, record, sleeve, tonearm.grip]) for (const type of ["click", "mousedown", "pointerdown", "dblclick", "dragstart"]) {
+    el.addEventListener(type, (e) => {
+      e.stopPropagation();
+      if (el !== credit && type !== "pointerdown") e.preventDefault();
+    });
+  }
+  const toggleBoth = () => {
+    both = !both;
+    store.set("view", both ? "both" : "record");
+    place(true);
+  };
+  record.addEventListener("click", toggleBoth);
+
+  /* ---- the record in the hand: holding it stops it, turning it moves through the song ---- */
+  let scrub = null; // turned: degrees by the mouse
+  const scrubLabel = document.createElement("div");
+  scrubLabel.className = "rv-time";
+  scrubLabel.hidden = true;
+  overlay.append(scrubLabel);
+  const around = (e) => {
+    const r = record.getBoundingClientRect();
+    return (Math.atan2(e.clientY - r.top - r.height / 2, e.clientX - r.left - r.width / 2) * 180) / Math.PI;
+  };
+  const msPerDegree = (RV_TURN_SECONDS * 1000) / 360;
+  const scrubTo = () => scrub.start + scrub.turned * msPerDegree;
+  const showScrub = (e) => {
+    const box = overlay.getBoundingClientRect();
+    scrubLabel.hidden = false;
+    scrubLabel.textContent = clock(scrubTo());
+    scrubLabel.style.left = `${e.clientX - box.left}px`;
+    scrubLabel.style.top = `${e.clientY - box.top + 8}px`;
+    tick();
+  };
+  const hold = (e) => {
+    const player = Spicetify.Player;
+    clearTimeout(scrub.timer);
+    Object.assign(scrub, { on: true, start: player.getProgress(), duration: player.getDuration(), wasPlaying: player.isPlaying() });
+    held = null;
+    engine.grab();
+    overlay.classList.add("rv-turning");
+    if (scrub.wasPlaying) player.pause();
+    showScrub(e);
+  };
+  const endScrub = (keep) => {
+    if (!scrub) return;
+    const s = scrub;
+    clearTimeout(s.timer);
+    const to = s.on && scrubTo();
+    scrub = null;
+    if (!s.on) return;
+    rvSwallowClick();
+    scrubLabel.hidden = true;
+    overlay.classList.remove("rv-turning");
+    // A push at the end carries on for a moment, like a platter
+    engine.letGo(keep && performance.now() - s.last.t < 80 && s.last.free ? s.speed * RV_HAND_GAIN : 0);
+    const player = Spicetify.Player;
+    const jumped = stopShowing();
+    if (jumped || (keep && Math.abs(to - s.start) > 150)) player.seek(Math.round(keep ? to : s.start));
+    if (s.wasPlaying) {
+      held = { progress: (keep ? to : s.start) / s.duration, until: performance.now() + 1500 };
+      player.play();
+    }
+    tick();
+  };
+  record.addEventListener("pointerdown", (e) => {
+    if (e.button) return;
+    try { record.setPointerCapture(e.pointerId); } catch {}
+    scrub = { on: false, x: e.clientX, y: e.clientY, turned: 0, speed: 0, last: { a: around(e), t: performance.now() } };
+    scrub.timer = setTimeout(() => scrub && !scrub.on && hold(e), 220);
+  });
+  record.addEventListener("pointermove", (e) => {
+    if (!scrub) return;
+    if (!scrub.on && Math.hypot(e.clientX - scrub.x, e.clientY - scrub.y) < 5) return;
+    if (!scrub.on) hold(e);
+    const a = around(e);
+    const t = performance.now();
+    // The record stops dead at the start and at the end of the song
+    const wanted = scrub.turned + ((a - scrub.last.a + 540) % 360) - 180;
+    const most = Math.max(0, scrub.duration - 2000 - scrub.start) / msPerDegree;
+    const by = Math.min(most, Math.max(-scrub.start / msPerDegree, wanted)) - scrub.turned;
+    scrub.speed = scrub.speed * 0.6 + (by / Math.max(4, t - scrub.last.t)) * 1000 * 0.4;
+    scrub.last = { a, t, free: by !== 0 };
+    scrub.turned += by;
+    engine.turn(by * RV_HAND_GAIN);
+    showPosition(scrubTo());
+    showScrub(e);
+  });
+  record.addEventListener("pointerup", () => endScrub(true));
+  record.addEventListener("pointercancel", () => endScrub(false));
+  record.addEventListener("lostpointercapture", () => endScrub(false));
+
+  sleeve.addEventListener("click", toggleBoth);
+  record.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault();
+    e.stopPropagation();
+    toggleBoth();
+  });
+  more.addEventListener("click", (e) => {
+    e.preventDefault();
+    menu ? closeMenu() : openMenu(more);
+  });
+
+  const filePicker = document.createElement("input");
+  filePicker.type = "file";
+  filePicker.accept = "image/*";
+  filePicker.addEventListener("change", () => {
+    const [file] = filePicker.files;
+    if (file) engine.useOwnPhoto(file);
+    filePicker.value = "";
+  });
+
+  // Spotify's full screen clears its controls when the mouse rests, so the button goes too.
+  let idleTimer = 0;
+  document.addEventListener("mousemove", () => {
+    overlay.classList.remove("rv-idle");
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => overlay.classList.add("rv-idle"), 2500);
+  }, { passive: true, capture: true });
+
+  // A photo can also be dropped on the record, or pasted.
+  const overCover = (e) => mounted && mounted.host.contains(e.target) && [...(e.dataTransfer?.types || [])].includes("Files");
+  const markDrop = (on) => overlay.classList.toggle("rv-host-drop", on);
+  document.addEventListener("dragover", (e) => {
+    const over = overCover(e);
+    markDrop(over);
+    if (over) e.preventDefault(), e.stopPropagation();
+  }, true);
+  document.addEventListener("dragleave", (e) => { if (!e.relatedTarget) markDrop(false); }, true);
+  document.addEventListener("drop", (e) => {
+    if (!overCover(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    markDrop(false);
+    engine.useOwnPhoto(e.dataTransfer.files[0]);
+  }, true);
+  document.addEventListener("paste", (e) => {
+    const photo = mounted && !e.target.closest?.("input, textarea, [contenteditable]") && [...e.clipboardData.files].find((f) => f.type.startsWith("image/"));
+    if (!photo) return;
+    e.preventDefault();
+    if (menu) closeMenu(true);
+    engine.useOwnPhoto(photo);
+  });
+
+  /* ---- cover swap ---- */
+  let smoothTimer = 0;
+  let holding = null; // while Spotify changes its cover, see holdStill
+  let lastBox = null; // where the record was last on screen
+  function place(smooth) {
+    if (!mounted || holding) return;
+    const { img, host, root } = mounted;
+    const a = img.getBoundingClientRect();
+    const b = host.getBoundingClientRect();
+    if (!a.width) return;
+    const shown = engine.getState().source !== "none";
+    const box = shown ? rvFreeBox(img, root, host, both, armLook !== "off", mounted.surface === "panel", engine.getState().px) : a;
+    const side = box.side || 0; // room for the shadow; what is past it is cut off, or the panel would scroll sideways
+    if (smooth === true) {
+      overlay.classList.add("rv-smooth");
+      clearTimeout(smoothTimer);
+      smoothTimer = setTimeout(() => overlay.classList.remove("rv-smooth"), 700);
+      overlay.offsetWidth; // start from where it is now
+    }
+    // Layout pixels, in case Spotify is mid-way through a scale animation.
+    const k = img.offsetWidth / a.width;
+    overlay.classList.toggle("rv-both", both && shown);
+    Object.assign(overlay.style, {
+      left: `${(box.left - side - b.left) * k + host.scrollLeft}px`,
+      top: `${(box.top - b.top) * k + host.scrollTop}px`,
+      width: `${(box.width + 2 * side) * k}px`,
+      height: `${box.height * k}px`,
+    });
+    overlay.style.setProperty("--rv-s", `${box.height * k}px`);
+    overlay.style.setProperty("--rv-side", `${side * k}px`);
+    overlay.style.setProperty("--rv-x", `${(side + (both && shown ? box.height * RV_BOTH_SHIFT : 0)) * k}px`);
+    if (shown) engine.fit(box.height * k);
+    const art = img.currentSrc || img.src;
+    if (sleeve.src !== art) sleeve.src = art;
+    record.setAttribute("aria-label", both ? "Show only the record" : "Show the record with its album cover");
+  }
+  // Spotify may add things around the cover after it; not while the panel is scrolled, when they have moved.
+  let placeTimer = 0;
+  const placeSoon = () => {
+    clearTimeout(placeTimer);
+    placeTimer = setTimeout(() => {
+      if (holding) return;
+      for (let el = mounted?.host; el; el = el === mounted.root ? null : el.parentElement) if (el.scrollTop > 2) return;
+      place();
+      if (undoTint) clearWashes();
+    }, 120);
+  };
+  const resizes = new ResizeObserver(() => { place(); placeSoon(); });
+  addEventListener("resize", placeSoon);
+
+  // Only a real record hides the cover. Without one the overlay holds just the options button.
+  function dress(on) {
+    if (!mounted) return;
+    for (const img of [mounted.img, ...(holding?.veiled || [])]) img.toggleAttribute("data-rv-cover", on);
+    for (const f of mounted.frames) f.toggleAttribute("data-rv-frame", on);
   }
 
-  // ---------- controls ----------
-  const open = () => { root.classList.add("on"); if (crackOn) startCrackle(); update(!choices.length); };
-  const close = () => { root.classList.remove("on"); form.classList.remove("on"); crackle(false); };
-  const acts = { close, own: () => file.click(), token: () => { form.classList.toggle("on"); if (form.classList.contains("on")) form.querySelector("input").focus(); },
-    next: () => { pick = (pick + 1) % choices.length; showChoice(); },
-    reset: async () => { await drop("own:" + song.id); update(true); },
-    crackle: () => { crackOn = !crackOn; ls.set("crackle", crackOn ? "1" : "0"); if (crackOn) startCrackle(); crackText(); } };
-  root.addEventListener("click", e => { const a = e.target.closest("[data-a]"); if (a) acts[a.dataset.a](); });
-  disc.addEventListener("click", () => S.Player.togglePlay());
-  form.addEventListener("submit", e => { e.preventDefault(); const i = form.querySelector("input"); if (!i.value.trim()) return; ls.set("token", i.value.trim()); i.value = ""; form.classList.remove("on"); update(true); });
-  file.addEventListener("change", () => { useOwn(file.files[0]); file.value = ""; });
-  root.addEventListener("dragover", e => { e.preventDefault(); root.classList.add("drop"); });
-  root.addEventListener("dragleave", e => { if (!e.relatedTarget || !root.contains(e.relatedTarget)) root.classList.remove("drop"); });
-  root.addEventListener("drop", e => { e.preventDefault(); root.classList.remove("drop"); useOwn(e.dataTransfer.files[0]); });
-  document.addEventListener("paste", e => { if (!root.classList.contains("on")) return; const f = [...e.clipboardData.files].find(f => f.type.startsWith("image/")); if (f) { e.preventDefault(); useOwn(f); } });
-  document.addEventListener("keydown", e => { if (e.altKey && e.code === "KeyR") { e.preventDefault(); root.classList.contains("on") ? close() : open(); }
-    else if (e.key === "Escape" && root.classList.contains("on")) close(); });
+  function unmount(next) {
+    holding?.veiled.forEach((img) => img !== mounted?.img && img.removeAttribute("data-rv-cover"));
+    holding = null;
+    if (!mounted) return;
+    resizes.disconnect();
+    if (!next) closeMenu();
+    overlay.remove();
+    mounted.host.removeAttribute("data-rv-host");
+    if (mounted.madeRelative) mounted.host.style.position = "";
+    dress(false);
+    if (next?.root !== mounted.root) showTint(false);
+    mounted = null;
+  }
+
+  function mount(found) {
+    const { img, root } = found;
+    const host = img.parentElement;
+    const size = img.offsetWidth;
+    // Wrappers that hug the cover carry its rounded corners, clipping and shadow.
+    const frames = [];
+    for (let el = host; el && el !== root && Math.abs(el.offsetWidth - size) <= 4 && Math.abs(el.offsetHeight - size) <= 4; el = el.parentElement) frames.push(el);
+    const madeRelative = getComputedStyle(host).position === "static";
+    mounted = { ...found, host, frames, madeRelative };
+    if (madeRelative) host.style.position = "relative";
+    host.setAttribute("data-rv-host", "");
+    dress(engine.getState().source !== "none");
+    host.append(overlay);
+    place();
+    resizes.observe(img);
+    resizes.observe(root);
+    engine.onShown();
+  }
+
+  /* When the next song starts, Spotify takes its cover away and brings in a new one, even on the
+   * same album. Meanwhile the record stays where it is, on the surface itself. */
+  const isOpen = () => mounted.root.isConnected && [...mounted.root.children].some((el) => el !== overlay && el !== backdrop);
+  const noteBox = () => {
+    // Without Spotify's cover the space around it has already collapsed
+    if (mounted && !holding && overlay.isConnected && mounted.img.isConnected && mounted.img.offsetWidth) lastBox = overlay.getBoundingClientRect();
+  };
+  function holdStill(ms, atLeast = 0) {
+    if (!mounted || engine.getState().source === "none" || !isOpen()) return;
+    const now = performance.now();
+    if (holding) {
+      holding.until = Math.max(holding.until, now + ms);
+      holding.from = Math.max(holding.from, now + atLeast);
+      return;
+    }
+    noteBox();
+    if (!lastBox?.width) return;
+    holding = { until: now + ms, from: now + atLeast, veiled: new Set(), still: 0, img: null, at: "" };
+    mounted.root.append(overlay);
+    const b = overlay.getBoundingClientRect();
+    overlay.style.left = `${parseFloat(overlay.style.left) + lastBox.left - b.left}px`;
+    overlay.style.top = `${parseFloat(overlay.style.top) + lastBox.top - b.top}px`;
+    requestAnimationFrame(() => guarded(watchChange));
+  }
+  const veil = (img) => {
+    if (!holding.veiled.has(img)) holding.veiled.add(img), img.setAttribute("data-rv-cover", "");
+  };
+  /* Moves the record onto the new cover once that has stopped sliding and fading. */
+  function watchChange() {
+    const h = holding;
+    if (!h || !mounted) return;
+    const now = performance.now();
+    const track = rvCurrentTrack();
+    const found = track && rvFindCover(track);
+    if (now > h.until || !isOpen()) {
+      unmount(found);
+      return sync();
+    }
+    if (!overlay.isConnected) mounted.root.append(overlay);
+    if (found) {
+      veil(found.img);
+      let opacity = 1;
+      for (let el = found.img.parentElement; el && el !== found.root; el = el.parentElement) opacity *= +getComputedStyle(el).opacity;
+      const r = found.img.getBoundingClientRect();
+      const at = [r.left, r.top, r.width].map(Math.round) + (opacity > 0.99 ? "" : opacity);
+      h.still = h.img === found.img && h.at === at && opacity > 0.99 ? h.still + 1 : 0;
+      Object.assign(h, { img: found.img, at });
+      if (h.still >= 3 && now > h.from) {
+        unmount(found);
+        return sync();
+      }
+    }
+    requestAnimationFrame(() => guarded(watchChange));
+  }
+
+  function sync() {
+    if (!vinylOn || holding) return;
+    const track = rvCurrentTrack();
+    const found = track && rvFindCover(track);
+    const same = found && mounted && found.img === mounted.img && overlay.parentElement === mounted.host && mounted.img.parentElement === mounted.host;
+    if (mounted && !same && (!found || found.root === mounted.root)) {
+      holdStill(400);
+      if (holding) return;
+    }
+    if (!same) {
+      unmount(found);
+      if (found) mount(found);
+    } else placeSoon();
+    applyTint();
+  }
+
+  const problems = [];
+  let queued = false;
+  const guarded = (run) => {
+    try {
+      run();
+    } catch (e) {
+      if (!problems.length) Spicetify.showNotification?.(`Real Vinyl problem: ${e.message}`, true);
+      if (problems.length < 5) problems.push(`cover: ${e.stack?.split("\n").slice(0, 3).join(" ") || e}`);
+    }
+  };
+  const queueSync = () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => {
+      queued = false;
+      guarded(sync);
+    });
+  };
+  // The library, the page and the player bar change all the time and never hold the big cover.
+  const ELSEWHERE = '#Desktop_LeftSidebar_Id, .Root__nav-bar, #main-view, .Root__main-view, [data-testid="now-playing-bar"], .Root__now-playing-bar';
+  let lastElsewhere = 0;
+  let elsewhereTimer = 0;
+  const concerns = (list) => {
+    let other = false;
+    for (const { target } of list) {
+      if (mounted?.root.contains(target)) return true;
+      other ||= !target.closest?.(ELSEWHERE);
+    }
+    if (!other) return false;
+    // Somewhere else: worth a look, but not on every frame
+    const wait = lastElsewhere + 250 - performance.now();
+    if (wait <= 0) return (lastElsewhere = performance.now()), true;
+    elsewhereTimer ||= setTimeout(() => {
+      elsewhereTimer = 0;
+      lastElsewhere = performance.now();
+      queueSync();
+    }, wait);
+    return false;
+  };
+  const watcher = new MutationObserver((list) => {
+    if (list.some((m) => !overlay.contains(m.target) && !menu?.contains(m.target) && !backdrop.contains(m.target) && !setup?.contains(m.target)) && (holding || concerns(list))) {
+      const track = holding && rvCurrentTrack();
+      const found = track && rvFindCover(track);
+      if (found && engine.getState().source !== "none") veil(found.img); // at once, so the cover never shows
+      queueSync();
+    }
+  });
+
+  /* ---- background ---- */
+  const backdrop = document.createElement("div");
+  backdrop.className = "rv-bg";
+  let undoTint = null;
+  let needsRecord = false;
+  let artRead = null;
+
+  const paints = (style) => style.backgroundImage !== "none" || !/^(transparent|rgba\(.*, 0\))$/.test(style.backgroundColor);
+  /* Everything about as large as the surface that Spotify paints a color or gradient on. */
+  function washes(root) {
+    // What is in view: a long page has its color only behind that
+    const area = { width: root.getBoundingClientRect().width, height: Math.min(root.getBoundingClientRect().height, innerHeight) };
+    const found = [];
+    for (const el of [root, ...root.querySelectorAll("*")]) {
+      if (el.closest(".rv-bg, .rv-overlay") || el.matches("img, video, canvas, svg *, button")) continue;
+      const r = el.getBoundingClientRect();
+      // Around the cover, or a layer of its own as large as the surface. Cards beside the cover keep their color.
+      const share = el.contains(mounted.host) ? 0.5 : el.childElementCount ? 0.9 : 0.6;
+      if (r.width < area.width * Math.max(0.7, share) || r.height < area.height * share) continue;
+      for (const [part, name] of [["", "data-rv-clear"], ["::before", "data-rv-clear-before"], ["::after", "data-rv-clear-after"]]) {
+        const style = getComputedStyle(el, part || null);
+        if ((!part || style.content !== "none") && paints(style)) found.push([el, name]);
+      }
+    }
+    return found;
+  }
+
+  /* Puts the background behind everything in the surface, and takes away what would cover it. */
+  function clearWashes() {
+    for (const [el, name] of washes(mounted.root)) if (!el.hasAttribute(name)) el.setAttribute(name, ""), undoTint.marks.push([el, name]);
+  }
+  // Spotify may paint its color after the song changed, without anything a watcher sees
+  setInterval(() => {
+    if (undoTint && mounted && !holding && !document.hidden) clearWashes();
+  }, 1500);
+  function showTint(on) {
+    if (!on) {
+      undoTint?.();
+      undoTint = null;
+      return;
+    }
+    if (undoTint && backdrop.parentElement === mounted.root) return clearWashes();
+    undoTint?.();
+    const { root, surface } = mounted;
+    const marks = [[root, "data-rv-tint"]];
+    root.setAttribute("data-rv-tint", surface);
+    const madeRelative = getComputedStyle(root).position === "static";
+    if (madeRelative) root.style.position = "relative";
+    root.append(backdrop);
+    undoTint = () => {
+      backdrop.remove();
+      if (madeRelative) root.style.position = "";
+      for (const [el, name] of marks) el.removeAttribute(name);
+    };
+    undoTint.marks = marks;
+    clearWashes();
+  }
+
+  async function applyTint() {
+    if (!mounted || holding) return;
+    if (!tintOn) return showTint(false);
+    // The last colors stay until the new ones are ready
+    if (backdrop.lastElementChild) showTint(true);
+    // The same artwork has another address in each view, and the one in full screen can't always be read. So go by the artwork itself.
+    const track = rvCurrentTrack();
+    const own = mounted.img.currentSrc || mounted.img.src;
+    const url = rvArtId(own) || own;
+    const { source } = engine.getState();
+    const key = url + (needsRecord ? ` ${source === "none" ? "" : engine.element.dataset.photo}` : "");
+    if (colorsFor !== key) {
+      colorsFor = key;
+      const cover = await rvLoadFirst([...(track?.urls || []).filter((u) => !rvArtId(own) || rvArtId(u) === url), own]);
+      artRead = !!cover;
+      if (colorsFor !== key) return; // the song changed meanwhile
+      if (!cover) setTimeout(() => colorsFor === key && ((colorsFor = ""), queueSync()), 4000); // try again
+      const made = cover && rvPaintBackground(cover, source === "none" ? null : engine.element);
+      // Only a cover with too little color has to be painted again when the record changes.
+      if (needsRecord !== !!made?.usesRecord) {
+        needsRecord = !needsRecord;
+        colorsFor = "";
+        if (needsRecord) return applyTint();
+        colorsFor = url;
+      }
+      const old = [...backdrop.children];
+      if (made) {
+        const second = made.canvas.cloneNode();
+        const ctx = second.getContext("2d");
+        ctx.setTransform(-1, 0, 0, 1, second.width, 0);
+        ctx.drawImage(made.canvas, 0, 0);
+        const layer = document.createElement("div");
+        layer.append(made.canvas, second);
+        backdrop.append(layer);
+        document.documentElement.style.setProperty("--rv-head", made.average);
+        setTimeout(() => old.forEach((el) => el.remove()), 1300);
+      } else backdrop.replaceChildren(); // Unreadable artwork: keep Spotify's own background
+    }
+    if (mounted && !holding) showTint(tintOn && !!backdrop.lastElementChild);
+  }
+
+  /* ---- menu ---- */
+  function closeMenu(returnFocus) {
+    if (!menu) return;
+    menu.remove();
+    menu = null;
+    more.setAttribute("aria-expanded", "false");
+    document.removeEventListener("pointerdown", onOutside, true);
+    if (returnFocus) more.focus();
+  }
+  function onOutside(e) {
+    if (!menu.contains(e.target) && !more.contains(e.target)) closeMenu();
+  }
+
+  function openMenu(anchor, startAtToken) {
+    closeMenu();
+    const state = engine.getState();
+    menu = document.createElement("div");
+    menu.className = "rv-menu";
+    menu.setAttribute("role", "menu");
+    menu.setAttribute("aria-label", "Real Vinyl");
+    const item = (label, run, { checked, disabled, keepOpen, value } = {}) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      b.disabled = !!disabled;
+      b.setAttribute("role", checked === undefined ? "menuitem" : "menuitemcheckbox");
+      const mark = (on) => {
+        b.setAttribute("aria-checked", String(on));
+        b.querySelector("svg")?.remove();
+        if (on) b.insertAdjacentHTML("beforeend", '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2.5 8.5l3.5 3.5 7.5-8"/></svg>');
+      };
+      if (checked !== undefined) mark(checked);
+      const shown = value && b.appendChild(document.createElement("span"));
+      if (shown) shown.textContent = value();
+      b.addEventListener("click", () => {
+        if (checked !== undefined) mark((checked = !checked));
+        run(checked);
+        if (shown) shown.textContent = value();
+        else if (checked === undefined && !keepOpen) closeMenu(true);
+      });
+      menu.append(b);
+    };
+    const line = () => menu.append(document.createElement("hr"));
+    item("Show the vinyl", (on) => {
+      switchVinyl(on);
+      openMenu(null, false);
+    }, { checked: vinylOn });
+    line();
+    const hint = !vinylOn ? "" : !mounted ? "Open the Now Playing panel or full screen to see the record." : state.note;
+    if (hint) {
+      const p = document.createElement("p");
+      p.textContent = hint;
+      menu.append(p);
+      line();
+    }
+
+    if (vinylOn) {
+    item("Use my own photo", () => filePicker.click());
+    item("Find a photo", () => {
+      // Opens in the browser. Nothing is taken from it: the person copies a picture and pastes it here.
+      const a = document.createElement("a");
+      Object.assign(a, { href: engine.getState().find, target: "_blank", rel: "noopener" });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      Spicetify.showNotification?.("Copy a picture that shows the whole record, then come back and press Ctrl+V.");
+    }, { disabled: !state.find });
+    if (state.source === "own") item("Remove my photo", () => engine.removeOwnPhoto());
+    item(state.source === "made" && !state.real ? "Try another design" : "Try another photo", () => engine.tryAnotherPhoto(), { disabled: !state.canTryAnother });
+    line();
+    item("Vinyl crackle", (on) => engine.setCrackle(on), { checked: !!state.crackle });
+    item("Tonearm", () => {
+      armLook = ARM_LOOKS[(ARM_LOOKS.indexOf(armLook) + 1) % ARM_LOOKS.length];
+      store.set("arm", armLook);
+      tonearm.setFinish(armLook);
+      place(true);
+    }, { value: () => armLook[0].toUpperCase() + armLook.slice(1) });
+    item("Album color background", (on) => {
+      tintOn = on;
+      store.set(TINT_KEY, on ? "on" : "off");
+      sync();
+    }, { checked: tintOn });
+    line();
+    }
+    item("Discogs token", showToken, { keepOpen: true });
+    item("Copy problem report", () => {
+      navigator.clipboard.writeText(report()).then(
+        () => Spicetify.showNotification?.("Copied. Paste it into the chat."),
+        () => Spicetify.showNotification?.("Couldn't copy the report.", true),
+      );
+    });
+
+    const layer = document.fullscreenElement || document.body;
+    layer.append(menu);
+    const box = anchor?.getBoundingClientRect() || { left: innerWidth - 272, bottom: 64, top: 64 };
+    const position = () => {
+      menu.style.left = `${Math.max(8, Math.min(box.left, innerWidth - menu.offsetWidth - 8))}px`;
+      menu.style.top = `${Math.max(8, Math.min(box.bottom + 4, innerHeight - menu.offsetHeight - 8))}px`;
+    };
+    position();
+    more.setAttribute("aria-expanded", "true");
+    menu.querySelector("button").focus({ preventScroll: true });
+    document.addEventListener("pointerdown", onOutside, true);
+    menu.addEventListener("keydown", (e) => {
+      // Spotify has shortcuts on the space bar, arrows and letters.
+      e.stopPropagation();
+      if (e.key === "Escape") return e.preventDefault(), closeMenu(true);
+      if (e.key === "Tab" && !menu.querySelector("form")) return e.preventDefault(), closeMenu(true);
+      const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+      if (!step || e.target.tagName === "INPUT") return;
+      e.preventDefault();
+      const all = [...menu.querySelectorAll("button:not(:disabled)")];
+      all[(all.indexOf(document.activeElement) + step + all.length) % all.length]?.focus();
+    });
+    if (startAtToken) showToken();
+
+    function showToken() {
+      menu.setAttribute("role", "dialog");
+      const form = document.createElement("form");
+      form.innerHTML =
+        '<label for="rv-token">Discogs token</label>' +
+        '<p>Paste a free token from <a href="https://www.discogs.com/settings/developers" target="_blank" rel="noopener noreferrer">your Discogs developer settings</a>. It stays on this computer.</p>' +
+        '<input id="rv-token" type="password" autocomplete="off" spellcheck="false"><button type="submit">Save token</button>' +
+        "<p>This application uses Discogs' API but is not affiliated with, sponsored or endorsed by Discogs. 'Discogs' is a trademark of Zink Media, LLC.</p>";
+      const input = form.querySelector("input");
+      if (state.hasToken) input.placeholder = "Token saved";
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const token = input.value.trim();
+        if (token) engine.setToken(token);
+        closeMenu(true);
+      });
+      menu.replaceChildren(form);
+      position();
+      input.focus();
+    }
+  }
+
+  /* ---- ways to the options that need nothing from Spotify's UI ---- */
+  document.addEventListener("keydown", (e) => {
+    if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.code !== "KeyV") return;
+    e.preventDefault();
+    e.stopPropagation();
+    menu ? closeMenu() : openMenu(null);
+  }, true);
+
+  let setup = null;
+  function showSetup() {
+    const wanted = vinylOn && !engine.getState().hasToken && store.get("setup") !== "later";
+    if (!wanted || setup) {
+      if (!wanted) setup?.remove(), (setup = null);
+      return;
+    }
+    setup = document.createElement("div");
+    setup.className = "rv-menu rv-setup";
+    setup.setAttribute("role", "dialog");
+    setup.setAttribute("aria-label", "Set up Real Vinyl");
+    setup.innerHTML =
+      "<p><b>Real Vinyl is on</b><br>Add a free Discogs token so it can find photos of your albums' records. Press Alt+V to open the options at any time.</p>" +
+      '<div><button type="button">Add token</button><button type="button">Not now</button></div>';
+    const [add, later] = setup.querySelectorAll("button");
+    add.addEventListener("click", () => openMenu(null, true));
+    later.addEventListener("click", () => {
+      store.set("setup", "later");
+      showSetup();
+    });
+    document.body.append(setup);
+  }
+
+  /* What the add-on sees of Spotify's page, for finding out why a cover isn't recognised. No token, no account data. */
+  function report() {
+    const track = rvCurrentTrack();
+    const path = (el) => {
+      const steps = [];
+      for (; el && el !== document.body; el = el.parentElement) {
+        const id = el.id ? `#${el.id}` : "";
+        const test = el.dataset.testid ? `[${el.dataset.testid}]` : "";
+        const off = ["inert", "hidden", "aria-hidden"].filter((n) => el.hasAttribute(n)).map((n) => `!${n}`).join("");
+        steps.push(`${el.tagName.toLowerCase()}${id}${test}${off}.${[...el.classList].slice(0, 2).join(".")}`);
+      }
+      return steps.slice(0, 14).join(" < ");
+    };
+    const big = [...document.querySelectorAll("img, video, canvas, [style*='background-image']")].filter((el) => !el.closest(".rv-overlay, .rv-bg") && el.offsetWidth >= 100);
+    return [
+      `Real Vinyl report, window ${innerWidth}x${innerHeight}`,
+      navigator.userAgent,
+      `mounted: ${mounted ? mounted.surface : "no"}, record: ${engine.getState().source}, token saved: ${engine.getState().hasToken}, background: ${tintOn}/${!!undoTint}, cover colors read: ${artRead}`,
+      `problems: ${problems.join("; ") || "none"}`,
+      `note: ${engine.getState().note}`,
+      `track: ${track ? [...track.artIds].join(", ") || "no artwork ids" : "none"}`,
+      `surfaces: ${RV_SURFACES.map((s) => `${s.name}=${!!s.find()}`).join(", ")}`,
+      `last search: ${engine.getSearch()}`,
+      `last search, seconds: ${engine.getTimes()}`,
+      `background: ${backdrop.isConnected ? `on, ${backdrop.children.length} layer(s)` : "off"}; still painted: ${mounted ? washes(mounted.root).map(([el, n]) => `${path(el).split(" < ")[0]} ${n}`).join(", ") || "nothing" : "-"}`,
+      `albums looked up:\n  ${engine.getHistory()}`,
+      ...big.filter((el) => el === mounted?.img || !el.closest("#Desktop_LeftSidebar_Id, .YourLibraryX, .Root__nav-bar, #main-view, .Root__main-view")).slice(0, 5).map((el) => {
+        const r = el.getBoundingClientRect();
+        return `- ${el.tagName.toLowerCase()} ${Math.round(r.width)}x${Math.round(r.height)} at ${Math.round(r.left)},${Math.round(r.top)} art ${rvArtId(el.currentSrc || el.src) || "none"}\n  ${path(el)}`;
+      }),
+    ].join("\n");
+  }
+
+  /* ---- playback ---- */
+  function tick() {
+    if (!vinylOn) return;
+    noteBox();
+    const player = Spicetify.Player;
+    const duration = player.getDuration();
+    let playing = player.isPlaying();
+    let progress = player.data?.item && duration ? player.getProgress() / duration : null;
+    backdrop.classList.toggle("rv-playing", playing);
+    if (scrub?.on) [progress, playing] = [scrubTo() / scrub.duration, true]; // the needle stays down
+    else if (held) {
+      const arrived = held.progress === null ? !playing : playing && Math.abs(progress - held.progress) < 0.02;
+      if (arrived || performance.now() > held.until) held = null;
+      else [progress, playing] = [held.progress, held.progress !== null];
+    }
+    tonearm.update(progress, playing);
+  }
+  /* Call after the engine shows a different photo. */
+  function refresh() {
+    const { source, discogsUrl } = engine.getState();
+    const discogs = source === "discogs";
+    overlay.classList.toggle("rv-empty", source === "none");
+    dress(source !== "none");
+    credit.hidden = !discogs;
+    credit.style.display = discogs ? "" : "none";
+    credit.href = discogsUrl || "https://www.discogs.com/";
+    place();
+    applyTint();
+    showSetup();
+  }
+
+  Spicetify.Player.addEventListener("songchange", () => { if (scrub?.on) endScrub(false); held = null; tick(); holdStill(1500, 300); queueSync(); });
+  Spicetify.Player.addEventListener("onplaypause", tick);
+  Spicetify.Player.addEventListener("onprogress", tick);
+  const watch = () => watcher.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["src", "aria-hidden", "inert"] });
+  if (vinylOn) watch();
+  /* Off: Spotify exactly as it is without the add-on. Only Alt+V and the menu are left. */
+  function switchVinyl(on) {
+    vinylOn = on;
+    store.set("vinyl", on ? "on" : "off");
+    if (on) watch();
+    else {
+      watcher.disconnect();
+      if (scrub) endScrub(false);
+      held = null;
+      unmount();
+      backdrop.replaceChildren();
+      colorsFor = "";
+    }
+    engine.onSwitch(on);
+    refresh();
+    queueSync();
+  }
+  // Reaches the options (the token above all) when no cover is on screen.
+  let tries = 0;
+  (function addToProfileMenu() {
+    try {
+      new Spicetify.Menu.Item("Real Vinyl options", false, () => setTimeout(() => openMenu(null))).register();
+    } catch (e) {
+      // Spicetify may still be starting
+      if (++tries < 30) setTimeout(addToProfileMenu, 1000);
+      else problems.push(`profile menu: ${e.message}`);
+    }
+  })();
+  refresh();
+  tick();
+  queueSync();
+  return { refresh, tonearm, report, isShown: () => !!mounted, isOn: () => vinylOn };
+}
+
+
+  const discogsLink = c => c?.link && /^https:\/\/www\.discogs\.com\//.test(c.link) ? c.link : "https://www.discogs.com";
+  try {
+  ui = createRealVinylUI({
+    element: disc,
+    settings: ls,
+    fit,
+    grab: () => { inHand = true; vel = owed = 0; },
+    turn: by => { ang = (ang + by) % 360; disc.style.transform = `rotate(${ang}deg)`; },
+    letGo: speed => { inHand = false; vel = Math.max(-1100, Math.min(1100, speed)); flick = Math.abs(vel) > 150; },
+    push: by => { owed += by; },
+    getTimes: () => `${took.map(t => t.join(" ")).join(", ") || "-"}${Object.values(servers).some(n => n <= -3) ? ", photos through the proxy" : ""}`,
+    getHistory: () => JSON.parse(ls.get("log") || "[]").join("\n  ") || "none yet",
+    getSearch: () => `${song ? `${song.artist} | ${song.album}` : "-"}: ${Object.entries(tried).map(([k, n]) => `${n} ${k}`).join(", ") || "nothing new looked up"}`,
+    getState: () => { const c = choices[pick]; return {
+      source: c?.url ? (c.own ? "own" : c.made ? "made" : c.archive ? "archive" : "discogs") : "none", discogsUrl: discogsLink(c), note: c?.made ? "This record is a made-up design from the album cover. " + (choices.some(o => !o.made) ? "The real ones found have other colors, see them with Try another photo." : nothing()) : c ? "" : note,
+      canTryAnother: choices.length > 1, real: choices.some(o => !o.made), px: c?.px, find: song && `https://www.google.com/search?${new URLSearchParams({ q: `${song.artist} ${clean(song.album)} vinyl record disc`, udm: 2, tbs: "isz:l" })}`, crackle: crackOn, hasToken: !!ls.get("token") }; },
+    onShown: () => update(!song),
+    // Switched off or on in the menu
+    onSwitch: on => { if (on) { run(); update(true); } else { job++; song = null; for (const q of searches.values()) q.stop = true; searches.clear(); } },
+    useOwnPhoto: useOwn,
+    removeOwnPhoto: async () => { await drop("own:" + song.id); update(true); },
+    tryAnotherPhoto: () => { pick = (pick + 1) % choices.length; showChoice();
+      const c = choices[pick]; if (c?.made && song) save("design:" + song.id, c.made); if (!c?.from || !song) return;
+      save("mine:" + song.id, c.from); const real = choices.filter(o => !o.made); save(keptAs(song.id), { at: shownAt, list: real, pick: real.indexOf(c) }); },
+    setCrackle: on => { crackOn = on; ls.set("crackle", on ? "1" : "0"); if (on) startCrackle(); },
+    setToken: t => { ls.set("token", t); update(true); },
+  });
+  } catch (e) { tell("Real Vinyl couldn't start: " + e.message, true); throw e; }
+  if (crackOn) startCrackle();
+  // Browsers keep sound suspended until the first click
+  document.addEventListener("pointerdown", () => { if (ac?.state === "suspended") ac.resume(); }, true);
   S.Player.addEventListener("songchange", () => update());
-  try { new S.Topbar.Button("Real Vinyl", '<svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M8 0a8 8 0 100 16A8 8 0 008 0zm0 1.500a6.500 6.500 0 110 13 6.500 6.500 0 010-13zM8 5a3 3 0 100 6 3 3 0 000-6zm0 2.200a.8.8 0 110 1.600.8.8 0 010-1.600z"/></svg>', open); } catch {}
-  setInterval(mountMini, 1000); crackText(); requestAnimationFrame(frame); update();
-  window.__realVinyl = { findDisc, cutDisc, open, useOwn, save };
+  run(); update();
+  window.__realVinyl = { findDisc, cutDisc, useOwn, save, ui };
 })();

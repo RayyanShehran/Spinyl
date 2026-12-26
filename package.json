@@ -1,0 +1,11 @@
+{
+  "name": "real-vinyl",
+  "private": true,
+  "scripts": {
+    "build": "python src/build.py",
+    "test": "node test/test.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.50.0"
+  }
+}

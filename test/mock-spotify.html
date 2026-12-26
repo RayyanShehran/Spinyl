@@ -1,0 +1,58 @@
+<!doctype html><meta charset=utf8><link rel=stylesheet href=/xpui.css><style>
+*{box-sizing:border-box}body{margin:0;background:#000;color:#fff;font:14px/1.4 "Inter","Helvetica Neue",Arial,sans-serif;height:100vh;overflow:hidden}
+.top{display:grid;grid-template-columns:1fr 340px;gap:8px;height:calc(100vh - 80px);padding:8px}
+main{background:#121212;border-radius:8px;padding:24px}aside{border-radius:8px;overflow:hidden;background:#121212}
+[data-npv-root]{height:100%;background:var(--background-base,#121212);overflow:auto}
+.hd{padding:16px;font-weight:700;position:sticky;top:0;background:var(--background-base,#121212);z-index:2}
+.col{padding:0 16px}.card{border-radius:8px;overflow:hidden;background:#333;box-shadow:0 8px 24px #000}
+.card img,.fsc img{display:block;width:100%;aspect-ratio:1}
+h2{margin:16px 0 0;font-size:24px}.sub{color:#b3b3b3}.sec{margin-top:20px;border-radius:8px;padding:16px;background:var(--section-background-base,#1f1f1f)}
+.bar{height:80px;display:grid;grid-template-columns:1fr 1fr 1fr;align-items:center;padding:0 16px}.bar img{width:56px;border-radius:4px;vertical-align:middle;margin-right:12px}
+.play{width:32px;height:32px;border-radius:50%;background:#fff;margin:0 auto 8px}.prog{height:4px;border-radius:2px;background:linear-gradient(90deg,#fff 35%,#4d4d4d 0)}
+.fs{position:fixed;inset:0;background:#121212;display:none;z-index:50;padding:64px 80px 110px}.fs.on{display:grid;grid-template-columns:auto 1fr;gap:72px;align-items:center}
+.fsc{width:min(62vh,42vw);border-radius:8px;overflow:hidden;box-shadow:0 8px 40px #0008}.fs.nolyr{grid-template-columns:auto;justify-content:center}.fs.nolyr .ly{display:none}
+.ly{font-weight:700;font-size:34px;line-height:1.5}.ly p{margin:0;opacity:.45}.ly p.a{opacity:1}
+.fb{position:absolute;left:80px;right:80px;bottom:36px;font-weight:700}.fb .prog{margin-top:12px}
+.f2{position:fixed;inset:0;background:#000;z-index:50;padding:8px 8px 78px}.f2 .pane{position:relative;height:100%;overflow:hidden;background:linear-gradient(#28587d,#1c4c70 45%,#0a3c60 88%,#0b2a40);padding:22px}
+.f2 .tabs{position:absolute;right:22px;top:20px;color:#9cc6e6;letter-spacing:14px}.f2 .c9x{width:58vh;margin:14vh auto 0;border-radius:12px;overflow:hidden;box-shadow:0 16px 48px #0006}.f2 .c9x img{display:block;width:100%;aspect-ratio:1}
+.f2 h3{margin:4vh 0 14px 11%;font-size:20px}.f2 .vids{display:flex;gap:14px;margin-left:11%}.f2 .vids img{width:240px;height:135px;object-fit:cover;border-radius:6px;flex:none}
+.f2 .bar{position:absolute;left:0;right:0;bottom:0;height:78px}
+.f2 .body{position:relative}.f2 .wash{position:absolute;inset:0;background:linear-gradient(#a00000,#500)}.f2 .wash::before{content:"";position:absolute;inset:0;background:#a00000}
+/* Spotify 1.3.14's own full screen, with its rules */
+.LiE{--panel-gap:8px;position:absolute;inset:0;display:grid;gap:8px;padding:8px;background:#000;grid-template:"top" "main" 1fr "bar" 72px/1fr;z-index:60}.LiE .bar{grid-area:bar;background:#000}
+.cin{border-radius:0;z-index:5;outline:8px solid black;grid-area:main;transition:margin .3s ease-in-out;position:relative;overflow:hidden}
+.cin .hd{z-index:4;height:72px;padding:16px 24px;display:flex;position:absolute;inset:0 0 auto}.cin .hd:before{content:"";opacity:0;pointer-events:none;z-index:-1;background:linear-gradient(#000000d9 0%,#0000 100%);height:120px;position:absolute;inset:0}
+.cin .wtc{background:var(--background-base);outline:8px solid black;height:100%;overflow:hidden!important;container:npv-cinema-mode-background/size;display:flex}.cin .vp{will-change:transform;z-index:0;flex:auto;width:100%;position:relative;overflow:hidden scroll}
+.cin .jgy{height:100%;position:relative;overflow-x:clip}.cin .yep{position:absolute;inset:0}.cin .frs{flex-direction:column;height:100%;display:flex;position:relative}.cin .sj6{flex-shrink:0;height:100%;position:relative}
+.cin .f5i{z-index:-1;background-color:var(--background-base);--color-from:var(--cinema-mode-bg-color-from);--color-to:var(--cinema-mode-bg-color-to);--dither:none;background-position:50%;background-image:linear-gradient(in oklch to bottom,var(--color-from),var(--color-to)),var(--dither);transition:background .3s linear;position:absolute;inset:0;bottom:-108px}
+.cin .urp{width:100%;height:calc(100vh - 16px);margin-top:-56px;justify-content:center;align-items:center;display:flex}.cin .xv7{position:relative;height:58vh;aspect-ratio:1;border-radius:16px;overflow:visible!important}.cin .hhk{perspective:1000px;width:100%;height:100%;position:relative}
+.cin .bgh{will-change:transform;width:100%;height:100%;transform-style:preserve-3d;backface-visibility:hidden;transition:transform .3s,filter .3s;position:relative;overflow:hidden;border-radius:16px;box-shadow:0 52px 52px -20px #0000004d}.cin .bgh img{object-fit:cover;width:100%;height:100%;display:block}.cin .gl{pointer-events:none;opacity:0;position:absolute;inset:0}.cin .yav{opacity:0;height:600px}
+@property --cinema-mode-bg-color-from{syntax:"<color>";inherits:true;initial-value:#121212}@property --cinema-mode-bg-color-to{syntax:"<color>";inherits:true;initial-value:#121212}
+.v3{position:fixed;inset:0 0 80px;z-index:50;overflow:hidden}.v3 header{height:150px}.v3 .scr{height:calc(100% - 150px);container-type:size}.sj{position:relative;height:100%}.lay{position:absolute;inset:0;z-index:-1;background-color:#560300;background-image:linear-gradient(var(--cinema-mode-bg-color-from),var(--cinema-mode-bg-color-to));transition:background .3s linear}
+.c9y{width:58vh;margin:0 auto}.c9y img{display:block;width:100%;aspect-ratio:1}
+.main-gridContainer-gridContainer{display:grid;grid-auto-rows:min-content}</style><div class=top><main id=main-view><h2>Playlist</h2><p class=sub>Mock Spotify window</p></main><aside id=Desktop_PanelContainer_Id></aside></div>
+<div class=bar><div><img class=art><b class=t></b></div><div><div class=play></div><div class=prog></div></div><div></div></div><div id=fsroot></div>
+<script>
+const id=n=>'ab67616d0000b273'+String(n).repeat(24), U=n=>'https://i.scdn.co/image/'+id(n);
+const T={1:'Harbour Lights',2:'Glass Orchard',3:'Static Hymn'};let track='',album='',n=1,playing=true,prog=70000;const L={};
+window.notes=[];window.seeks=[];localStorage.setItem('real-vinyl:token','demo');
+window.Spicetify={Platform:{},showNotification:(m,b)=>notes.push(m),LocalStorage:{get:k=>localStorage.getItem(k),set:(k,v)=>localStorage.setItem(k,v)},Menu:{Item:class{constructor(a,b,c){window.profileItem=c}register(){}}},
+Player:{get data(){return{item:{uri:'spotify:track:'+n+track,metadata:{title:T[n],artist_name:n==1?'The Strokes':'The Demo Band',album_title:n==1?'Reality Awaits':T[n]+' LP',album_uri:'spotify:album:'+n+album,image_url:'spotify:image:ab67616d00001e02'+String(n).repeat(24)}}}},getDuration:()=>200000,getProgress:()=>prog,getProgressPercent:()=>prog/200000,isPlaying:()=>playing,seek:v=>{seeks.push(v);prog=v;setTimeout(()=>fire('onprogress'),200)},play:()=>setPlay(true),pause:()=>setPlay(false),togglePlay:()=>setPlay(!playing),addEventListener:(e,f)=>(L[e]??=[]).push(f)}};
+const fire=e=>L[e]?.forEach(f=>f());
+function panel(kind='new'){const a=document.querySelector('aside');a.className=kind=='old'?'NowPlayingView':'';
+ const im=`<img src="${U(n)}">`;const c=kind=='old'?`<div class="card main-nowPlayingView-coverArtContainer"><div class=main-nowPlayingView-coverArt>${im}</div></div>`:`<div class=card><div data-testid=cover-art-slot><a href="#" aria-hidden=true tabindex=-1>${im}</a></div></div>`;
+ a.innerHTML=`<div data-npv-root><div class=hd>Playlist</div><div class=col>${c}<h2>${T[n]}</h2><div class=sub>${n==1?'The Strokes':'The Demo Band'}</div><div class=sec><b>Lyrics</b><p>Lyrics stay where Spotify puts them</p></div><div class=sec><b>Next in queue</b><p><img src="${U(n)}" width=48> up next</p></div></div></div>`;
+ document.querySelector('.bar img').src=U(n);document.querySelector('.bar b').textContent=T[n]}
+// Full screen as in Spotify 1.3, under class names nobody knows
+function full2(on){fsroot.innerHTML=on?`<div class=f2><div class=pane><div class=wash><i></i><button style="opacity:0">x</button></div><div class=body><b>Playlist</b><div class=tabs>◉ ▷ ♪ ⋯</div><div class=q1><div class=c9x><img src="${U(n)}"></div></div><h3>Related music videos</h3><div class=vids>${[2,3,1,2,3].map(k=>`<img src="${U(k)}">`).join('')}</div></div></div><div class=bar><div><img src="${U(n)}"><b>${T[n]}</b></div><div><div class=play></div><div class=prog></div></div><div></div></div></div>`:''}
+const slide=()=>`<div class=yep style="opacity:1;transform:none"><div class=frs><div class=sj6 style="--cinema-mode-bg-color-from:#10577c;--cinema-mode-bg-color-to:#023b5e;--background-base:#023b5e"><div class=f5i></div><div class=urp><div style="transform:none"><div class=xv7><div class=hhk><div class=bgh style="border-radius:16px;transform:rotateX(0deg)"><img src="${U(n)}"><div class=gl></div></div></div></div></div></div></div></div></div>`;
+function full4(on){fsroot.innerHTML=on?`<div class=LiE><div class="cin Root__cinema-view"><div class=hd>${T[n]}</div><div class="wtc main-actionBar-ActionBarContainer"><div class=vp data-overlayscrollbars-viewport><div class=jgy>${slide()}</div><div class=yav></div></div><div class=over-cinema-scroll></div></div></div><div class=bar></div></div>`:''}
+function full3(on){fsroot.innerHTML=on?`<div class=v3><header></header><div class=scr><div style="--cinema-mode-bg-color-from:#560300;--cinema-mode-bg-color-to:#560300" class=sj><div class=lay></div><div class=side><div class=c9y><img src="${U(n)}"></div></div></div></div></div>`:''}
+function full(mode){fsroot.innerHTML=mode?`<div class="fs on ${mode=='nolyr'?'nolyr':''}"><div class=over-cinema-scroll><div class=fsc><img src="${U(n)}"></div></div><div class=ly><p>First line of the song</p><p class=a>The line being sung now</p><p>The line that follows it</p><p>And one more after that</p></div><div class=fb>${T[n]}<div class=prog></div></div></div>`:''}
+function song(k,kind){n=k;panel(kind);fire('songchange')}
+// The next song as Spotify brings it in: the old cover goes, and the new one comes late, sliding and fading
+function nextSong(k,ms,early){const im=[...document.querySelectorAll('#Desktop_PanelContainer_Id .card img')][0],box=im.closest('a');track+='+';n=k;prog=0;if(!early)fire('songchange');im.remove();
+ setTimeout(()=>{if(early)fire('songchange');const s=document.createElement('span');s.style.cssText='display:block;opacity:0;transform:translateX(60px);transition:.35s';s.innerHTML=`<img src="${U(n)}">`;box.append(s);s.offsetWidth;s.style.opacity=1;s.style.transform='none';document.querySelector('aside h2').textContent=T[n]+track},ms)}
+function setPlay(p){playing=p;fire('onplaypause')}function seek(p){prog=p*200000;fire('onprogress')}
+panel();
+</script><script src=/real-vinyl.js></script>

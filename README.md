@@ -1,1 +1,144 @@
 # Spinyl
+
+Real Vinyl (working name) is an add-on for the Spotify desktop app on Windows. It replaces the album cover with a photo of the album's actual vinyl record, spinning with the music. The rest of Spotify stays as it is.
+
+![A red record with a metal tonearm in Spotify's full screen, on a background in the album's colors](docs/full-screen.jpg)
+
+*Shown in the project's test page with a drawn record. In Spotify you see photos of real records.*
+
+It runs on [Spicetify](https://spicetify.app), a free tool that adds extensions to Spotify. It was last used with **Spotify 1.3.14** and **Spicetify 2.46.7** on Windows. Other versions may work but haven't been tried.
+
+## Install
+
+You need the Spotify desktop app from [spotify.com](https://www.spotify.com/download/windows/), opened and signed in at least once. Run the commands in PowerShell (press Start and type "PowerShell"), not as administrator.
+
+### 1. Install Spicetify
+
+Skip this if you already have it.
+
+```powershell
+iwr -useb https://raw.githubusercontent.com/spicetify/cli/main/install.ps1 | iex
+```
+
+It asks whether you also want Spicetify Marketplace. Real Vinyl doesn't need it, so you can answer No. Then close PowerShell and open it again.
+
+### 2. Download Real Vinyl
+
+With [Git](https://git-scm.com/download/win):
+
+```powershell
+git clone https://github.com/RayyanShehran/Spinyl.git
+cd Spinyl
+```
+
+Without Git: choose **Code > Download ZIP** at the top of this page, unzip it, and `cd` to the folder that has `real-vinyl.js` in it.
+
+### 3. Add it to Spotify
+
+```powershell
+mkdir -Force "$env:APPDATA\spicetify\Extensions" | Out-Null
+copy real-vinyl.js "$env:APPDATA\spicetify\Extensions\"
+spicetify config extensions real-vinyl.js
+spicetify config inject_css 0 inject_theme_js 0 replace_colors 0 overwrite_assets 0
+spicetify backup apply
+```
+
+The fourth line keeps Spotify's own look. Leave it out if you use a Spicetify theme.
+
+If the last command says that a backup already exists, run `spicetify apply` instead.
+
+Spotify restarts. Play a song and open the Now Playing panel or full screen.
+
+### 4. Add a Discogs token (recommended)
+
+Most record photos come from [Discogs](https://www.discogs.com), which needs a free token. Without one, only the Cover Art Archive is searched and far fewer albums get a record.
+
+1. Sign in to Discogs and open [Settings > Developers](https://www.discogs.com/settings/developers).
+2. Choose **Generate new token** and copy it.
+3. In Spotify, press **Alt+V**, choose **Discogs token**, paste it and save.
+
+The token is stored on your computer and sent only to Discogs. Don't share it or post it anywhere.
+
+## Use it
+
+- **Tonearm:** tap it to pause, and tap again to play. You can also drag it across the record to move through the song. Lift it off to pause, and put it back to play.
+- **Record:** hold it to stop the music, turn it to move through the song (one turn is 15 seconds), and let go to play on.
+- **Click the record** to see it next to its album cover. Click again to go back.
+
+Hover over the record and open the **…** menu, or press **Alt+V** anywhere in Spotify:
+
+| Option | What it does |
+| --- | --- |
+| Show the vinyl | Turns the add-on on or off |
+| Use my own photo | Uses a picture from your computer for this album. You can also drop a picture on the record |
+| Find a photo | Opens an image search in your browser. Copy a picture that shows the whole record, go back to Spotify and press Ctrl+V |
+| Remove my photo | Goes back to the photo that was found (only shown when you use your own) |
+| Try another photo | Shows the next photo that was found, or the next design for a makeshift record, and remembers it for this album |
+| Vinyl crackle | Adds a quiet crackle |
+| Tonearm | Silver, graphite or off |
+| Album color background | Colors the background from the album cover |
+| Discogs token | Adds or changes your token |
+| Copy problem report | Copies details that help to find out what went wrong. Your token isn't in it |
+
+### Which record it shows
+
+Records in the cover's colors come first. Among those, picture discs come before splatter and mixed colors, then marbled, then plain colors. Records in other colors come next, and black comes last.
+
+If no photo of the real record can be found, you get a **makeshift record**: a marbled, splatter or picture disc design made from the album cover. The same happens when the cover is one strong color and all the real records found have other colors. The … menu says when a record is made up, and **Try another photo** still shows the real ones.
+
+## Update
+
+If you used Git, run this in the `Spinyl` folder:
+
+```powershell
+git pull
+copy real-vinyl.js "$env:APPDATA\spicetify\Extensions\"
+spicetify apply
+```
+
+If you downloaded the ZIP, download it again and run the last two lines.
+
+## Turn it off or remove it
+
+- **Turn it off for now:** press Alt+V and switch off **Show the vinyl**.
+- **Remove only Real Vinyl** (the minus at the end removes it from the list):
+
+  ```powershell
+  spicetify config extensions real-vinyl.js-
+  spicetify apply
+  ```
+
+- **Go back to plain Spotify:** `spicetify restore`. To turn everything on again, run `spicetify backup apply`.
+
+## If something goes wrong
+
+| Problem | What to do |
+| --- | --- |
+| The record is gone after Spotify updated itself | Spotify updates undo Spicetify. Run `spicetify backup apply`. If that fails, run `spicetify update`, or `spicetify restore backup apply` |
+| `spicetify` is not recognized | Close PowerShell and open it again |
+| Many albums get a makeshift record | Add a Discogs token. If you have one, choose **Copy problem report**: it lists the last albums and what became of their photos |
+| Spotify's cover stays | Open the … menu, which says why |
+| A song shows a short looping video | That is Spotify's Canvas, and there is no cover to replace. Turn Canvas off in Spotify's settings |
+| The photo is soft or the record is small | Discogs only offers photos up to 600 pixels. Small ones are drawn smaller so they stay clean. **Find a photo** lets you use a larger one |
+| It shows a wrong or ugly record | Use **Try another photo**, or your own |
+| The library jumps while scrolling | Spicetify 2.46.7 causes this on Spotify 1.3.14. Real Vinyl fixes it while it is installed, also when it's switched off in the menu |
+
+For anything else, choose **Copy problem report** in the menu and add it to a [new issue](https://github.com/RayyanShehran/Spinyl/issues).
+
+## Photos and limits
+
+- Discogs photos are for non-commercial use only, aren't shown once they are six hours old, and carry a "Data provided by Discogs" link.
+- Other photos come from the [Cover Art Archive](https://coverartarchive.org), found through [MusicBrainz](https://musicbrainz.org).
+- If a server refuses a direct download, the address of the photo goes through Spicetify's proxy. Your token never does.
+- Real Vinyl isn't affiliated with, sponsored or endorsed by Spotify, Discogs or Spicetify. This application uses Discogs' API but is not affiliated with, sponsored or endorsed by Discogs. 'Discogs' is a trademark of Zink Media, LLC.
+
+## Change the code
+
+`real-vinyl.js` is built, so edit the files in `src/` and run `npm run build` (needs Python and Node.js).
+
+- `src/main.js`: finding the record, cutting it out, spinning, crackle
+- `src/makeshift.js`: designing a record from the cover
+- `src/ui.js`: swapping the cover, tonearm, background colors, menu
+- `src/tonearm/`: the 3D model that the tonearm images are rendered from
+
+`npm install` and then `npm test` checks it in a mock Spotify page. It uses your installed Chrome.
