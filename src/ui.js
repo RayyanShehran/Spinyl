@@ -667,6 +667,14 @@ img[data-rv-cover] { opacity: 0 !important; }
 .rv-setup button { justify-content: center; padding: 6px 12px; border-radius: 999px; font-weight: 700; }
 .rv-setup button:first-child { background: #fff; color: #000; }
 .rv-setup button:first-child:hover:not(:disabled) { background: #f0f0f0; }
+.rv-menu .rv-designs { padding: 8px; }
+.rv-styles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.rv-menu .rv-styles button { flex-direction: column; justify-content: flex-start; gap: 6px; padding: 6px 2px; font-size: 11px; line-height: 14px; text-align: center; border-radius: 4px; }
+.rv-styles img { width: 60px; height: 60px; border-radius: 50%; }
+.rv-menu .rv-styles button[aria-checked="true"] { background: rgb(255 255 255 / .16); }
+.rv-colors { display: flex; justify-content: center; gap: 12px; padding: 12px 0 4px; }
+.rv-menu .rv-colors button { width: 26px; height: 26px; padding: 0; border-radius: 50%; box-shadow: 0 0 0 1px rgb(255 255 255 / .3); }
+.rv-menu .rv-colors button[aria-checked="true"], .rv-menu .rv-colors button:focus-visible { box-shadow: 0 0 0 2px #282828, 0 0 0 4px #fff; }
 .rv-menu hr { height: 1px; margin: 0; border: 0; background: rgb(255 255 255 / .1); }
 .rv-menu button span { color: #b3b3b3; }
 .rv-menu svg { flex: none; color: #1ed760; }
@@ -1351,7 +1359,8 @@ function createRealVinylUI(engine) {
     if (state.source === "own") item("Remove my photo", () => engine.removeOwnPhoto());
     if (state.source === "made" && state.real) item(state.black ? "Show the real black record" : "Show the real record", () => engine.showReal());
     if (["discogs", "archive"].includes(state.source)) item("Show a made-up record", () => engine.showDesign());
-    item(state.source === "made" && !state.real ? "Try another design" : "Try another photo", () => engine.tryAnotherPhoto(), { disabled: !state.canTryAnother });
+    if (state.source === "made") item("Change the design", showDesigns, { keepOpen: true });
+    else item("Try another photo", () => engine.tryAnotherPhoto(), { disabled: !state.canTryAnother });
     line();
     item("Vinyl crackle", (on) => engine.setCrackle(on), { checked: !!state.crackle });
     item("Tonearm", () => {
@@ -1411,6 +1420,64 @@ function createRealVinylUI(engine) {
       all[(all.indexOf(document.activeElement) + step + all.length) % all.length]?.focus();
     });
     if (startAtToken) showToken();
+
+    // The styles for a makeshift record as small records, and the cover's colors for its vinyl
+    function showDesigns() {
+      const designs = engine.getDesigns();
+      if (!designs) return;
+      let [style, color] = designs.now.split(":");
+      const panel = document.createElement("div");
+      const styles = document.createElement("div");
+      const colors = document.createElement("div");
+      panel.className = "rv-designs";
+      styles.className = "rv-styles";
+      colors.className = "rv-colors";
+      const choice = (parent, label, run) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.title = label;
+        b.setAttribute("role", "menuitemradio");
+        b.setAttribute("aria-label", label);
+        b.addEventListener("click", run);
+        parent.append(b);
+        return b;
+      };
+      const name = (s) => s[0].toUpperCase() + s.slice(1);
+      const buttons = designs.styles.map((s) => {
+        const b = choice(styles, name(s), () => pick(s, color));
+        b.append(new Image(), name(s));
+        b.firstChild.alt = "";
+        return b;
+      });
+      const dots = designs.colors.map((rgb, n) => {
+        const b = choice(colors, `Color ${n + 1} of the cover`, () => pick(style, String(n)));
+        b.style.background = `rgb(${rgb.map(Math.round)})`;
+        return b;
+      });
+      let drawn = 0;
+      const draw = () => {
+        const mine = ++drawn;
+        designs.styles.forEach((s, n) => designs.small(`${s}:${color}`).then((url) => { if (mine === drawn) buttons[n].firstChild.src = url; }, () => {}));
+      };
+      const mark = () => {
+        buttons.forEach((b, n) => b.setAttribute("aria-checked", String(designs.styles[n] === style)));
+        dots.forEach((b, n) => b.setAttribute("aria-checked", String(String(n) === color)));
+      };
+      const pick = (s, c) => {
+        const other = c !== color;
+        [style, color] = [s, c];
+        engine.setDesign(`${style}:${color}`);
+        mark();
+        if (other) draw();
+      };
+      if (dots.length > 1) panel.append(styles, colors);
+      else panel.append(styles);
+      menu.replaceChildren(panel);
+      mark();
+      draw();
+      position();
+      buttons[designs.styles.indexOf(style)]?.focus({ preventScroll: true });
+    }
 
     function showToken() {
       menu.setAttribute("role", "dialog");

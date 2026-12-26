@@ -73,7 +73,8 @@ Hover over the record and open the **…** menu, or press **Alt+V** anywhere in 
 | Use my own photo | Uses a picture from your computer for this album. You can also drop a picture on the record |
 | Find a photo | Opens an image search in your browser. Copy a picture that shows the whole record, go back to Spotify and press Ctrl+V |
 | Remove my photo | Goes back to the photo that was found (only shown when you use your own) |
-| Try another photo | Shows the next photo that was found, or the next design for a makeshift record, and remembers it for this album |
+| Try another photo | Shows the next real photo that was found, and remembers it for this album |
+| Change the design | For a makeshift record: nine styles (marbled, splatter, picture disc, half and half, color in color, galaxy, smoke, glitter, zoetrope) and the cover's colors to choose from. Remembered for this album |
 | Vinyl crackle | Adds a quiet crackle |
 | Tonearm | Silver, graphite or off |
 | Album color background | Colors the background from the album cover |

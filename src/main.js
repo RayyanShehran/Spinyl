@@ -624,7 +624,12 @@
     const designs = await designsFor(s).catch(() => null); if (!alive()) return;
     if (!designs) return real.length ? showChoice() : text(); // the cover can't be read, so it stays
     choices = [...designs, ...real]; const kept = await load("design:" + s.id); if (!alive()) return;
-    pick = Math.max(0, designs.findIndex(d => d.made === kept)); return showChoice();
+    pick = 0; if (kept) wear(kept.includes(":") ? kept : kept + ":0"); return showChoice();
+  }
+  // Puts a design among the choices, in the place of the one in the same style
+  function wear(made) {
+    const n = choices.findIndex(c => c.made?.split(":")[0] === made.split(":")[0]); if (n < 0 || !designed) return false;
+    if (choices[n].made !== made) { choices = [...choices]; choices[n] = designed.make(made); } pick = n; return true;
   }
 
   // The makeshift record goes before the real ones if those are all plain black with a plain label or picture discs with other
@@ -742,7 +747,7 @@
     getSearch: () => `${song ? `${song.artist} | ${song.album}` : "-"}: ${lastLog && summary(lastLog) || "nothing new looked up"}${[...(lastLog?.looked || [])].map(([id, r]) => `\n  ${id} [${r.format.slice(0, 70)}] ${r.all} photos: ${r.photos.join(", ") || "none looks like a record"}`).join("")}\n  shown: ${choices[pick]?.from?.join(" photo ") || choices[pick]?.made || "-"}`,
     getState: () => { const c = choices[pick], real = choices.find(o => !o.made); return {
       source: c?.url ? (c.own ? "own" : c.made ? "made" : c.archive ? "archive" : "discogs") : "none", discogsUrl: discogsLink(c), note: c?.made ? (real ? `A real record was found${real.wrong ? ", but only with a picture that isn't the cover's" : real.dark ? " in black" : ", but in colors that don't match the cover"}. This one is a made-up design from the cover.` : "This record is a made-up design from the album cover. " + nothing()) : c ? "" : note,
-      canTryAnother: choices.length > 1, black: !!real?.dark, real: !!real, px: c?.px, find: song && `https://www.google.com/search?${new URLSearchParams({ q: `${song.artist} ${clean(song.album)} vinyl record disc`, udm: 2, tbs: "isz:l" })}`, crackle: crackOn, hasToken: !!ls.get("token") }; },
+      canTryAnother: choices.filter(o => !o.made).length > (c?.made ? 0 : 1), black: !!real?.dark, real: !!real, px: c?.px, find: song && `https://www.google.com/search?${new URLSearchParams({ q: `${song.artist} ${clean(song.album)} vinyl record disc`, udm: 2, tbs: "isz:l" })}`, crackle: crackOn, hasToken: !!ls.get("token") }; },
     onShown: () => update(!song),
     // Switched off or on in the menu
     onSwitch: on => { if (on) { run(); update(true); } else { job++; song = null; for (const q of searches.values()) q.stop = true; searches.clear(); } },
@@ -751,7 +756,10 @@
     // From the made-up record straight to the real one, and back
     showReal: () => { const n = choices.findIndex(o => !o.made); if (n >= 0) { pick = n; choose(); } },
     showDesign: async () => { await save("mine2:" + song.id, "design"); update(true); },
-    tryAnotherPhoto: () => { pick = (pick + 1) % choices.length; choose(); },
+    // The next real photo. Made-up designs have their own picker.
+    tryAnotherPhoto: () => { const real = choices.filter(o => !o.made); if (!real.length) return; pick = choices.indexOf(real[(real.indexOf(choices[pick]) + 1) % real.length]); choose(); },
+    getDesigns: () => designed && choices[pick]?.made ? { now: choices[pick].made, styles: STYLES, colors: designed.colors, small: designed.small } : null,
+    setDesign: made => { if (wear(made)) choose(); },
     setCrackle: on => { crackOn = on; ls.set("crackle", on ? "1" : "0"); if (on) startCrackle(); },
     checkAlbums, getCheck: () => check && { done: check.done, of: check.of, ready: check.ready }, getCheckText: () => check.lines.join("\n"), getCheckSheet: checkSheet,
     setToken: t => { ls.set("token", t); update(true); },

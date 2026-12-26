@@ -35,8 +35,8 @@
     return { base: pigment(base), inks: inks.map(pigment), busy: edges / px.length };
   }
 
-  function pressCover(cover, look, design, seed, size) {
-    const c = new OffscreenCanvas(size, size), x = c.getContext("2d", { willReadFrequently: true }), R = size / 2, { base, inks } = look;
+  function pressCover(cover, look, design, color, seed, size) {
+    const c = new OffscreenCanvas(size, size), x = c.getContext("2d", { willReadFrequently: true }), R = size / 2, all = [look.base, ...look.inks], base = all[color] || all[0], inks = all.filter(p => p !== base);
     let state = seed >>> 0 || 1; const rnd = () => { state = Math.imul(state ^ (state >>> 15), state | 1); state ^= state + Math.imul(state ^ (state >>> 7), state | 61); return ((state ^= state >>> 14) >>> 0) / 4294967296; };
     const css = (p, a = 1) => `rgb(${p.map(v => Math.round(v)).join(" ")} / ${a})`, light = p => 0.3 * p[0] + 0.59 * p[1] + 0.11 * p[2];
     // Smooth noise
@@ -66,7 +66,29 @@
         }
       });
     }
-    const im = x.getImageData(0, 0, size, size), o = im.data, marbled = design === "marbled", flat = design === "picture disc" ? 0.6 : 1;
+    else if (design === "zoetrope") { // the cover again and again, as on the discs that move under a camera
+      x.fillStyle = css(base); x.fillRect(0, 0, size, size); x.imageSmoothingQuality = "high";
+      for (const [many, far, wide] of [[18, 0.835, 0.255], [12, 0.575, 0.235]]) for (let i = 0; i < many; i++) {
+        x.save(); x.translate(R, R); x.rotate(i / many * 2 * Math.PI); x.translate(0, -R * far); x.rotate(Math.sin(i / many * 2 * Math.PI) * 0.35);
+        const w = R * wide * (0.88 + 0.12 * Math.cos(i / many * 4 * Math.PI)); x.beginPath(); x.arc(0, 0, w / 2, 0, 7); x.clip(); x.drawImage(cover, -w / 2, -w / 2, w, w);
+        x.lineWidth = R * 0.012; x.strokeStyle = css(inks[0]); x.stroke(); x.restore(); }
+    }
+    const im = x.getImageData(0, 0, size, size), o = im.data, marbled = design === "marbled", flat = design === "picture disc" || design === "zoetrope" ? 0.6 : 1;
+    const start = rnd() * 2 * Math.PI, second = inks[0], third = inks[1] || inks[0], mix = (a, b, m) => a + (b - a) * m;
+    // How much of the second and third color each point has, for the styles that are mixed from plain colors
+    const paint = {
+      "half and half": (dx, dy, r) => { const a = Math.atan2(dy, dx) + start + 0.16 * (fbm(dx * 2.2 + 5, dy * 2.2 + 5, 4) - 0.5) / Math.max(0.35, r), soft = 0.012 / r;
+        const d = Math.asin(Math.sin(a)), m = step(-soft, soft, d) , bleed = 0.22 * Math.exp(-Math.abs(d) * 9); return [mix(m, 0.5, bleed), 0, 1]; },
+      "color in color": (dx, dy, r) => { const a = Math.atan2(dy, dx), ragged = fbm(Math.cos(a) * 3.2 + 9, Math.sin(a) * 3.2 + 9, 5) - 0.5, fine = fbm(Math.cos(a) * 14 + 3, Math.sin(a) * 14 + 3, 3) - 0.5, edge = 0.67 + 0.24 * ragged + 0.07 * fine;
+        return [1 - step(edge - 0.035, edge + 0.03, r), 0.55 * Math.exp(-(((r - edge) / 0.03) ** 2)), 1]; },
+      galaxy: (dx, dy, r) => { const turn = 3.4 * r + start, ct = Math.cos(turn), st = Math.sin(turn), u = (dx * ct - dy * st) * 2, v = (dx * st + dy * ct) * 2, w = fbm(u + 5, v + 5, 5), q = fbm(u * 1.7 + 21 + w * 2, v * 1.7 + 4, 5);
+        return [step(0.47, 0.66, w), 0.85 * step(0.56, 0.72, q), 0.62 + 0.75 * fbm(u * 1.4 + 40 + 2 * q, v * 1.4 + 9, 4)]; },
+      smoke: (dx, dy, r) => { const u = dx * 1.5 + 5, v = dy * 1.5 + 5, a = fbm(u, v, 5), b = fbm(u + 3.1 + 2.4 * a, v + 7.7 - 2.4 * a, 6), wisp = step(0.38, 0.68, b) * (0.55 + 0.45 * step(0.3, 0.6, fbm(u * 4 + 6 * b, v * 4, 4)));
+        return [0.62 * wisp, 0, 1.05 - 0.16 * wisp + 0.1 * (r - 0.65)]; },
+      glitter: (dx, dy) => [0, 0, 0.8 + 0.3 * fbm(dx * 3 + 5, dy * 3 + 5, 4)],
+    }[design];
+    // Flakes in the vinyl, or stars: how bright each small cell is
+    const cells = Math.round(R / (size > 400 ? 2.6 : 1.3)), flake = design === "glitter" ? 0.86 : design === "galaxy" ? 0.9965 : 2, spark = flake < 2 && Float32Array.from({ length: 4 * cells * cells }, () => { const v = rnd(); return v > flake ? 0.25 + 0.75 * rnd() : 0; });
     const gaps = []; for (let r = 0.9; r > 0.46; r -= 0.075 + 0.05 * rnd()) gaps.push(r); // between the songs
     const rings = new Float32Array(R + 2 | 0); for (let i = 0; i < rings.length; i++) rings[i] = (rnd() - 0.5) * 0.05 + (noise(i * 0.09, 3) - 0.5) * 0.07;
     const pale = light(base) > 150;
@@ -84,6 +106,11 @@
           const m = Math.min(0.96, 0.9 * body + 0.75 * step(0.93, 0.995, vein) * step(0.4, 0.6, fbm(s * 0.9 + 50 + q * 9, t * 0.9, 2))), ink = inks[q];
           p0 += (ink[0] - p0) * m; p1 += (ink[1] - p1) * m; p2 += (ink[2] - p2) * m;
         }
+      }
+      if (paint) {
+        const [m, n, bright] = paint(dx, dy, r); p0 = mix(mix(base[0], second[0], m), third[0], n) * bright; p1 = mix(mix(base[1], second[1], m), third[1], n) * bright; p2 = mix(mix(base[2], second[2], m), third[2], n) * bright;
+        const f = spark && spark[Math.min(2 * cells - 1, (dy + 1) * cells | 0) * 2 * cells + Math.min(2 * cells - 1, (dx + 1) * cells | 0)];
+        if (f) { const tone = design === "galaxy" ? [255, 252, 244] : f > 0.7 ? [255, 250, 235] : second, a = design === "galaxy" ? f : 0.75 * f; p0 = mix(p0, tone[0], a); p1 = mix(p1, tone[1], a); p2 = mix(p2, tone[2], a); }
       }
       // Grooves: fine rings that catch a little light, dark lines between the songs, a smooth rim and run-out
       const at = r * R, w = at | 0, f = at - w, grooved = step(0.385, 0.4, r) * (1 - step(0.968, 0.975, r));
@@ -106,21 +133,24 @@
   }
 
   let presser = null;
-  function press(cover, design, seed) {
+  function press(cover, made, seed, size = FULL) {
+    const [design, color] = made.split(":");
     presser ||= new Worker(URL.createObjectURL(new Blob([`${readCover};${pressCover};
-      onmessage=async({data:{cover,design,seed,size},ports:[to]})=>{try{const c=pressCover(cover,readCover(cover),design,seed,size);to.postMessage(await c.convertToBlob({type:"image/webp",quality:.94}))}catch(e){to.postMessage(null)}}`], { type: "text/javascript" })));
+      onmessage=async({data:{cover,design,color,seed,size},ports:[to]})=>{try{const c=pressCover(cover,readCover(cover),design,color,seed,size);to.postMessage(await c.convertToBlob({type:"image/webp",quality:.94}))}catch(e){to.postMessage(null)}}`], { type: "text/javascript" })));
     return new Promise((res, rej) => { const { port1, port2 } = new MessageChannel(); port1.onmessage = ({ data }) => { port1.close(); data ? res(asText(data)) : rej(new Error("design")); }; presser.onerror = rej;
-      presser.postMessage({ cover, design, seed, size: FULL }, [port2]); });
+      presser.postMessage({ cover, design, color: +color || 0, seed, size }, [port2]); });
   }
-  // The three designs for an album, the one that suits it best first. The same album always gets the same ones.
+  // The designs for an album, the one that suits it best first. The same album always gets the same ones.
+  // A design is a style and the number of the cover's color that the vinyl has, such as "marbled:1".
+  const STYLES = ["marbled", "splatter", "picture disc", "half and half", "color in color", "galaxy", "smoke", "glitter", "zoetrope"];
   let designed = null; // of the album that plays
   async function designsFor(song) {
     if (designed?.id === song.id) return designed.designs;
     const img = song.art && await rvLoadFirst([song.art.replace("ab67616d00001e02", "ab67616d0000b273"), song.art]); // the large one if there is one
-     if (!img) return null;
-    const cover = await createImageBitmap(img), { base } = readCover(cover), seed = [...song.id].reduce((h, ch) => Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0, 2166136261);
+    if (!img) return null;
+    const cover = await createImageBitmap(img), { base, inks } = readCover(cover), seed = [...song.id].reduce((h, ch) => Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0, 2166136261);
     // Vinyl in a dull color looks dull, so there the picture itself goes on the record
-    const dull = Math.max(...base) - Math.min(...base) < 60, colored = seed & 4 ? ["marbled", "splatter"] : ["splatter", "marbled"];
-    const designs = (dull ? ["picture disc", ...colored] : [...colored, "picture disc"]).map(made => ({ made, px: FULL, press: () => press(cover, made, seed) }));
-    designed = { id: song.id, designs }; return designs;
+    const dull = Math.max(...base) - Math.min(...base) < 60, colored = seed & 4 ? ["marbled", "splatter"] : ["splatter", "marbled"], order = dull ? ["picture disc", ...colored] : [...colored, "picture disc"];
+    const make = made => ({ made, px: FULL, press: () => press(cover, made, seed) });
+    designed = { id: song.id, designs: [...order, ...STYLES.filter(s => !order.includes(s))].map(s => make(s + ":0")), make, colors: [base, ...inks], small: made => press(cover, made, seed, 144) }; return designed.designs;
   }
