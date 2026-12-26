@@ -1332,7 +1332,8 @@ function rvCreateTonearm({ onDrop, onDrag, onTap, getLabel }) {
   let playing = false;
   let frame = 0;
   let last = 0;
-  let drag = null; // { from, moved, x, y, back, skip }
+  let follow = false; // the record is turned by hand: the needle stays in the groove
+  let drag = null; // { wanted, hand, moved, x, y, back, skip }
 
   const draw = () => {
     grip.style.transform = `rotate(${angle.toFixed(3)}deg)`;
@@ -1360,11 +1361,13 @@ function rvCreateTonearm({ onDrop, onDrag, onTap, getLabel }) {
     last = now;
     const gap = target - angle;
     // Like a cueing lever: up, across, then down.
-    const mustMove = !drag && Math.abs(gap) > 0.6;
+    const down = follow && lift < 0.4;
+    const mustMove = !drag && !down && Math.abs(gap) > 0.6;
     const wantLift = drag || mustMove ? 1 : playing ? 0 : 0.5;
     lift += (wantLift - lift) * (1 - Math.exp(-dt * (wantLift ? 9 : 5)));
     if (Math.abs(wantLift - lift) < 0.002) lift = wantLift;
     if (drag) angle += gap * (1 - Math.exp(-dt * 30));
+    else if (down) angle += gap * (1 - Math.exp(-dt * 15));
     else if (!mustMove) angle = lift < 0.05 ? target : angle + gap * (1 - Math.exp(-dt * 6));
     else if (lift > 0.8) angle += Math.sign(gap) * Math.min(Math.abs(gap), Math.max(4, Math.abs(gap) * 6) * dt);
     draw();
@@ -1380,11 +1383,12 @@ function rvCreateTonearm({ onDrop, onDrag, onTap, getLabel }) {
   };
 
   /* ---- moving the arm by hand ---- */
-  const pointerAngle = (e) => {
+  // Right beside the pivot a small move of the mouse is a large turn, so there it counts for less
+  const pointerAt = (e) => {
     const box = root.getBoundingClientRect();
     const dx = e.clientX - (box.left + (box.width * pivot.x) / 100);
     const dy = e.clientY - (box.top + (box.height * pivot.y) / 100);
-    return (Math.atan2(-dx, dy) * 180) / Math.PI;
+    return { a: (Math.atan2(-dx, dy) * 180) / Math.PI, weight: Math.min(1, Math.hypot(dx, dy) / ((box.width * L * 0.35) / 100)) };
   };
   const onRecord = (a) => {
     const p = rvArmProgress(a);
@@ -1410,7 +1414,7 @@ function rvCreateTonearm({ onDrop, onDrag, onTap, getLabel }) {
     if (e.button) return;
     e.preventDefault();
     try { grip.setPointerCapture(e.pointerId); } catch {}
-    drag = { from: angle - pointerAngle(e), moved: false, x: e.clientX, y: e.clientY, back: target, skip: null };
+    drag = { wanted: angle, hand: pointerAt(e), moved: false, x: e.clientX, y: e.clientY, back: target, skip: null };
     target = angle;
     root.classList.add("rv-held");
     wake();
@@ -1420,7 +1424,11 @@ function rvCreateTonearm({ onDrop, onDrag, onTap, getLabel }) {
     if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 4) drag.moved = true;
     if (!drag.moved) return;
     const before = target;
-    const wanted = drag.from + pointerAngle(e);
+    // Added up in small steps, as the angle starts over from the other side above the pivot
+    const hand = pointerAt(e);
+    drag.wanted += (((hand.a - drag.hand.a + 540) % 360) - 180) * Math.min(hand.weight, drag.hand.weight);
+    drag.hand = hand;
+    const wanted = drag.wanted;
     const [rest, end] = [RV_GEO.restAngle, rvArmAngle(1)];
     drag.skip = wanted > end + RV_SKIP.next ? "next" : wanted < rest - RV_SKIP.back ? "back" : null;
     const free = Math.min(end, Math.max(rest, wanted));
@@ -1452,8 +1460,9 @@ function rvCreateTonearm({ onDrop, onDrag, onTap, getLabel }) {
       metal.src = RV_SPRITES[finish].arm;
     },
     /* progress 0..1; the arm waits on its rest while paused */
-    update(progress, isPlaying) {
+    update(progress, isPlaying, byHand = false) {
       if (drag) return;
+      follow = byHand;
       const nextTarget = isPlaying && progress !== null ? rvArmAngle(progress) : RV_GEO.restAngle;
       if (nextTarget === target && isPlaying === playing) return;
       target = nextTarget;
@@ -2123,6 +2132,12 @@ function createRealVinylUI(engine) {
     return Math.round(Math.max(0, Math.min(progress * duration, duration - 2000)));
   };
   let lifted = null;
+  let heldTimer = 0;
+  const waitFor = (progress) => {
+    held = { progress, until: performance.now() + 2500 };
+    clearTimeout(heldTimer);
+    heldTimer = setTimeout(tick, 2520); // in case Spotify never gets there
+  };
   const skipSong = (way) => {
     const player = Spicetify.Player;
     // The arm waits on its rest until the other song plays
@@ -2148,7 +2163,7 @@ function createRealVinylUI(engine) {
     onTap: () => {
       const player = Spicetify.Player;
       const play = !player.isPlaying();
-      held = { progress: play ? player.getProgress() / player.getDuration() : null, until: performance.now() + 800 };
+      waitFor(play ? player.getProgress() / player.getDuration() : null);
       engine.expect(play);
       play ? player.play() : player.pause();
       tick();
@@ -2161,11 +2176,11 @@ function createRealVinylUI(engine) {
       lifted = null;
       if (cancelled) {
         if (moved) player.seek(start);
-        if (wasPlaying) player.play();
+        if (wasPlaying) waitFor(start / player.getDuration()), player.play();
         return;
       }
       if (skip) return skipSong(skip);
-      held = { progress, until: performance.now() + 1500 };
+      waitFor(progress);
       if (progress === null) return void (moved && player.seek(start));
       player.seek(armTime(progress));
       if (!player.isPlaying()) player.play();
@@ -2259,7 +2274,7 @@ function createRealVinylUI(engine) {
     const jumped = stopShowing();
     if (jumped || (keep && Math.abs(to - s.start) > 150)) player.seek(Math.round(keep ? to : s.start));
     if (s.wasPlaying) {
-      held = { progress: (keep ? to : s.start) / s.duration, until: performance.now() + 1500 };
+      waitFor((keep ? to : s.start) / s.duration);
       player.play();
     }
     tick();
@@ -3380,6 +3395,29 @@ function createRealVinylUI(engine) {
   }
 
   /* ---- playback ---- */
+  /* Around a song change, a jump or a pause Spotify says things for a moment that don't last: paused while it loads, or the
+   * new song with the old song's time. The arm believes a jump or a pause only once it has lasted. */
+  const LASTS = 200;
+  let sure = { progress: null, playing: false };
+  let doubt = null;
+  let doubtTimer = 0;
+  let changedAt = -1e9;
+  const differs = (a, b) => a.playing !== b.playing || (a.playing && Math.abs((a.progress ?? -1) - (b.progress ?? -1)) > 0.02);
+  function believe(next, duration) {
+    const now = performance.now();
+    const wait = (ms) => {
+      clearTimeout(doubtTimer);
+      doubtTimer = setTimeout(tick, ms + 5);
+      return sure;
+    };
+    if (!differs(sure, next)) return (doubt = null), (sure = next);
+    const since = now - changedAt;
+    if (since < 1500 && next.playing && next.progress * duration > since + 3000) return (doubt = null), wait(1500 - since);
+    if (!doubt || differs(doubt, next)) doubt = { ...next, at: now };
+    if (now - doubt.at < LASTS) return wait(LASTS - (now - doubt.at));
+    doubt = null;
+    return (sure = next);
+  }
   function tick() {
     if (!vinylOn) return;
     noteBox();
@@ -3394,7 +3432,9 @@ function createRealVinylUI(engine) {
       if (arrived || performance.now() > held.until) held = null;
       else [progress, playing] = [held.progress, held.progress !== null];
     }
-    tonearm.update(progress, playing);
+    if (scrub?.on || held) [sure, doubt] = [{ progress, playing }, null];
+    else ({ progress, playing } = believe({ progress, playing }, duration));
+    tonearm.update(progress, playing, !!scrub?.on);
   }
   /* Call after the engine shows a different photo. */
   function refresh() {
@@ -3411,7 +3451,7 @@ function createRealVinylUI(engine) {
     showSetup();
   }
 
-  Spicetify.Player.addEventListener("songchange", () => { if (scrub?.on) endScrub(false); held = null; tick(); if (words.shown) readLyrics(); holdStill(1500, 300); queueSync(); });
+  Spicetify.Player.addEventListener("songchange", () => { if (scrub?.on) endScrub(false); held = null; changedAt = performance.now(); tick(); if (words.shown) readLyrics(); holdStill(1500, 300); queueSync(); });
   Spicetify.Player.addEventListener("onplaypause", tick);
   Spicetify.Player.addEventListener("onprogress", tick);
   const watch = () => watcher.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["src", "aria-hidden", "inert"] });
