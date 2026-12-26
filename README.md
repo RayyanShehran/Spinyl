@@ -75,6 +75,7 @@ Hover over the record and open the **…** menu, or press **Alt+V** anywhere in 
 | Remove my photo | Goes back to the photo that was found (only shown when you use your own) |
 | Try another photo | Shows all the real records that were found for this album, to pick one. More can appear while it is still looking. Your choice is remembered |
 | Change the design | For a makeshift record: nine styles (marbled, splatter, picture disc, half and half, color in color, galaxy, smoke, glitter, zoetrope) and the cover's colors to choose from. Remembered for this album |
+| Save records for downloads | Finds the records of the music you downloaded in Spotify ahead of time, one album every two minutes at most while Spotify is open. On from the start |
 | Vinyl crackle | Adds a quiet crackle |
 | Tonearm | Silver, graphite or off |
 | Album color background | Colors the background from the album cover |
@@ -136,6 +137,8 @@ For anything else, choose **Copy problem report** in the menu and add it to a [n
 ## Photos and limits
 
 - Discogs photos are for non-commercial use only, aren't shown once they are six hours old, and carry a "Data provided by Discogs" link.
+- Photos from the Cover Art Archive, your own pictures and made-up records stay saved and need no internet. Photos from Discogs are deleted after six hours. The add-on remembers which one it was, so later it loads just that photo and doesn't search again. For the 10 albums you play most, that happens before the six hours are over.
+- Without internet, an album whose Discogs photo has run out shows a made-up record until you're back online.
 - Other photos come from the [Cover Art Archive](https://coverartarchive.org), found through [MusicBrainz](https://musicbrainz.org).
 - If a server refuses a direct download, the address of the photo goes through Spicetify's proxy. Your token never does.
 - Real Vinyl isn't affiliated with, sponsored or endorsed by Spotify, Discogs or Spicetify. This application uses Discogs' API but is not affiliated with, sponsored or endorsed by Discogs. 'Discogs' is a trademark of Zink Media, LLC.

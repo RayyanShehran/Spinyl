@@ -4,9 +4,8 @@
   // Albums from what is playing next, the liked songs and the library, a few of each in turn
   async function someAlbums() {
     const lib = S.Platform.LibraryAPI, items = async q => { try { return (await q())?.items || []; } catch { return []; } };
-    const from = (a, artists) => a && ({ album: a.name || "", artist: artists?.[0]?.name || a.artists?.[0]?.name || "", id: a.uri || "", art: (a.images?.[0]?.url || "").replace("spotify:image:", "https://i.scdn.co/image/") });
-    const lists = [(S.Queue?.nextTracks || []).map(t => asSong(t.contextTrack || t)), (await items(() => lib.getTracks({ limit: 500, offset: 0 }))).map(t => from(t.album, t.artists)),
-      (await items(() => lib.getAlbums({ limit: 200, offset: 0 }))).map(a => from(a, a.artists))];
+    const lists = [(S.Queue?.nextTracks || []).map(t => asSong(t.contextTrack || t)), (await items(() => lib.getTracks({ limit: 500, offset: 0 }))).map(t => asAlbum(t.album, t.artists)),
+      (await items(() => lib.getAlbums({ limit: 200, offset: 0 }))).map(a => asAlbum(a))];
     const got = new Map(), usable = lists.map(l => l.filter(a => a && a.album && a.artist && /^spotify:album:/.test(a.id)));
     for (let i = 0; got.size < CHECK && usable.some(l => i < l.length); i++) for (const l of usable) if (l[i] && got.size < CHECK && !got.has(l[i].id)) got.set(l[i].id, l[i]);
     return [...got.values()];
@@ -22,7 +21,7 @@
       let list = [], failed = "";
       for (let n = 0; n < 3; n++) try { failed = ""; list = await searchBoth(a, () => ui.isOn(), () => {}) || []; break; } catch (e) { failed = e.message; await new Promise(r => setTimeout(r, 20e3)); }
       if (!ui.isOn()) { check = null; return; }
-      if (!failed && (list.length || !doubtful(a))) save(keptAs(a.id), { at: Date.now(), list });
+      if (!failed && (list.length || !doubtful(a))) keep(a.id, { at: Date.now(), list });
       const o = list[0];
       mine.lines.push(`${a.artist} | ${a.album}: ${failed ? `failed (${failed})` : o ? `${o.from.join(" photo ")} ${o.px}px${o.dark ? " black" : ""}${o.drawn ? " (real label, drawn vinyl)" : ""}${o.wrong ? " other picture" : ""}${o.off ? " other color" : ""}` : "NO PHOTO"}${doubtful(a) ? ", not everything loaded" : ""} (${summary(log)})`
         + (o && !kind(o) ? "" : [...log.looked].map(([id, r]) => `\n  ${id} [${r.format.slice(0, 60)}] ${r.all} photos: ${r.photos.join(", ") || "-"}`).join("")));
