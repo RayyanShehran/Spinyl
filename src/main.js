@@ -524,14 +524,21 @@
   // "Radiohead - Kid A = キッドA" -> the names after the artist
   const titles = t => clean((t || "").slice((t || "").indexOf(" - ") + 1).replace(/^- /, "")).split(/ [=/] /).map(plain);
   const sameAlbum = (title, album) => (title.match(OTHERS) || []).every(w => album.includes(w));
+  // "Hotel & Casino" is "Hotel + Casino" elsewhere, and "Hotel and Casino" in a third place. Searches take the sign as written,
+  // so Discogs is asked without it, and MusicBrainz for all three.
+  const JOINT = /\s*[&+]\s*|\s+and\s+/gi;
+  const unjoined = t => t.replace(JOINT, " ").trim() || t;
+  const spellings = t => [...new Set([t, ...(unjoined(t) === t ? [] : [" & ", " + ", " and "].map(j => t.replace(JOINT, j).trim()))])];
   // Calls onFirst as soon as the best record is known. The rest is for "Try another photo".
   async function searchDiscogs(song, alive, art, onFirst) {
     const album = clean(song.album);
-    const found = await discogs("/database/search", { type: "release", format: "Vinyl", artist: song.artist, release_title: album, per_page: 100 });
+    const ask = (names, page) => discogs("/database/search", { type: "release", format: "Vinyl", ...names, per_page: 100, ...(page && { page }) });
+    let names = { artist: unjoined(song.artist), release_title: unjoined(album) }, found = await ask(names);
+    if (!found.results?.length && (names.artist !== song.artist || names.release_title !== album)) found = await ask(names = { artist: song.artist, release_title: album });
     song.log.count("pressings", found.pagination?.items || 0); song.log.step("search"); const cover = song.log.cover = await art, want = plain(album), who = plain(song.artist);
     // Albums with very many pressings have them on more pages. The special ones are often far back.
     const pages = Math.min(4, Math.ceil((found.pagination?.items || 0) / 100));
-    const more = (await Promise.all(Array.from({ length: Math.max(0, pages - 1) }, (_, i) => discogs("/database/search", { type: "release", format: "Vinyl", artist: song.artist, release_title: album, per_page: 100, page: i + 2 }).catch(() => null)))).flatMap(p => p?.results || []);
+    const more = (await Promise.all(Array.from({ length: Math.max(0, pages - 1) }, (_, i) => ask(names, i + 2).catch(() => null)))).flatMap(p => p?.results || []);
     const seen = new Set(), named = [...(found.results || []), ...more].filter(r => !seen.has(r.id) && seen.add(r.id)).filter(r => { const t = plain(r.title || ""); return t.includes(want) && t.includes(who) && sameAlbum(t, want + " " + who); });
     // The album itself, then its other editions. A longer title can be another album, so that is only for when there is nothing else.
     const itself = r => titles(r.title).includes(want), edition = r => titles(r.title).some(t => t.startsWith(want + " ") && EDITION.test(t.slice(want.length + 1)));
@@ -578,7 +585,7 @@
   const archived = async (o, rank, file, picture) => ({ url: await asText(o.image), score: o.score + o.clear, px: o.px, dark: o.dark, label: o.label, drawn: o.drawn, off: o.off, wrong: o.wrong, rank, archive: true, from: ["archive", file, picture] });
   const unanswered = new Set(); // albums it was too busy for: look again next time instead of settling on a smaller photo
   async function searchArchive(song, alive, art, onPhoto) {
-    const quote = t => `"${t.replace(/[\\"]/g, "\\$&")}"`, album = clean(song.album);
+    const quote = t => `(${spellings(t).map(n => `"${n.replace(/[\\"]/g, "\\$&")}"`).join(" OR ")})`, album = clean(song.album);
     const query = new URLSearchParams({ query: `release:${quote(album)} AND artist:${quote(song.artist)} AND format:*Vinyl`, fmt: "json", limit: 50 });
     let found = null;
     // One request a second at most, and it answers 503 when it is busy
@@ -672,13 +679,14 @@
       const is = o => o.from + "" === mine + ""; if (!list.some(is)) { const old = (await recall(id))?.list.find(is); if (old) list = [...list, old]; }
       const n = list.findIndex(is); if (n >= 0) pick = n;
     }
-    return save(keptAs(id), { ...k, pick, list: list.map(({ press, loading, failed, ...o }) => { if (age(o) >= SIX_HOURS) delete o.url; return o; }) });
+    return save(keptAs(id), { ...k, pick, by: 2, list: list.map(({ press, loading, failed, ...o }) => { if (age(o) >= SIX_HOURS) delete o.url; return o; }) });
   }
   async function recall(id) {
     const k = await load(keptAs(id)); if (!k) return null;
     for (const o of k.list) { if (o.archive) continue; o.at ||= k.at; if (age(o) >= SIX_HOURS || !o.url) expire(o); }
     // Now and then it is worth looking for new pressings and photos
-    k.old = Date.now() - k.at > (k.part ? SIX_HOURS : k.list.length ? 30 * DAY : 3 * DAY); return k;
+    // and right away where nothing was found before "&", "+" and "and" counted as the same
+    k.old = (!k.list.length && !k.by) || Date.now() - k.at > (k.part ? SIX_HOURS : k.list.length ? 30 * DAY : 3 * DAY); return k;
   }
   // Really asks for the photo again. One that is on screen stays there meanwhile.
   const renewing = new Map(); // one photo at a time is asked for once, whoever wants it
