@@ -1,5 +1,5 @@
 import {chromium} from 'playwright-core';import fs from 'fs';import {spawn} from 'child_process';import {fileURLToPath} from 'url';
-// Runs real-vinyl.js in a mock Spotify page with made-up Discogs answers.
+// Runs spinyl.js in a mock Spotify page with made-up Discogs answers.
 // The parts don't depend on each other, so they run side by side: node test/test.mjs [1|2|3|4]
 const part=process.argv[2];
 if(!part){const codes=await Promise.all(['1','2','3','4'].map(n=>new Promise(r=>spawn(process.execPath,[fileURLToPath(import.meta.url),n],{stdio:'inherit'}).on('exit',r))));process.exit(codes.some(Boolean)?1:0)}
@@ -11,7 +11,7 @@ await p.route('**/*',r=>{const u=new URL(r.request().url());
  if(/82c1/.test(u.pathname))return r.request().resourceType()=='image'&&!r.request().headers().origin?r.fulfill({body:fs.readFileSync('fixtures/cover-1.jpg'),contentType:'image/jpeg'}):r.abort();
  if(green&&u.host=='i.scdn.co')return r.fulfill({body:'<svg xmlns="http://www.w3.org/2000/svg" width="640" height="640"><rect width="640" height="640" fill="#8ace00"/><text x="250" y="340" font-size="60">brat</text></svg>',headers:{'content-type':'image/svg+xml','access-control-allow-origin':'*'}});
  if(u.host=='i.scdn.co')return r.fulfill({body:fs.readFileSync(`fixtures/cover-${u.pathname.at(-1)}.jpg`),headers:{'content-type':'image/jpeg','access-control-allow-origin':'*'}});
- if(u.pathname=='/real-vinyl.js')return r.fulfill({body:fs.readFileSync('../real-vinyl.js'),contentType:'text/javascript; charset=utf-8'});
+ if(u.pathname=='/spinyl.js')return r.fulfill({body:fs.readFileSync('../spinyl.js'),contentType:'text/javascript; charset=utf-8'});
  const J=o=>r.fulfill({body:JSON.stringify(o),headers:{'content-type':'application/json','access-control-allow-origin':'*'}});
  if(u.host=='api.discogs.com'){api.push(u.pathname);if(u.searchParams.get('token')=='bad')return r.fulfill({status:401,headers:{'access-control-allow-origin':'*'}});
   if(u.pathname=='/database/search')if(/Tranq/.test(u.searchParams.get('release_title'))){asks.push(u.searchParams.get('release_title'));return J({results:/[&+]|\band\b/.test(asks.at(-1))?[]:[{id:9,title:'Arctic Monkeys - Tranquility Base Hotel + Casino',community:{have:40},formats:[{name:'Vinyl',text:'Silver'}]}]})}
@@ -307,5 +307,7 @@ await S(()=>{Spicetify.Queue={nextTracks:[1,5].map(k=>({contextTrack:{metadata:{
 ok('the next album in the queue is found ahead of time',await S(()=>new Promise(r=>{const q=indexedDB.open('real-vinyl',1);q.onsuccess=()=>{const g=q.result.transaction('discs').objectStore('discs').get('dg15:spotify:album:5');g.onsuccess=()=>r(g.result?.list.length>0)}})));
 await p.addInitScript(()=>{Storage.prototype.setItem=new Proxy(Storage.prototype.setItem,{apply:(f,t,a)=>a[0]=='real-vinyl:token'&&a[1]=='demo'?undefined:Reflect.apply(f,t,a)})});await S(()=>localStorage.removeItem('real-vinyl:token'));await p.reload();await wait(900);
 ok('no token: a setup card asks for one',await p.locator('.rv-setup').count()==1);await p.screenshot({path:'screenshots/setup.png'});await p.click('text=Add token');await p.fill('#rv-token','mine');await p.keyboard.press('Enter');await wait(300);ok('token saved from the card, card gone',await S(()=>localStorage['real-vinyl:token'])=='mine'&&!(await p.locator('.rv-setup').count()));
+// The old copy, still installed as real-vinyl.js, leaves the same mark on the page.
+await S(()=>new Promise(r=>{const e=document.createElement('script');e.src='/spinyl.js?second';e.onload=r;document.head.append(e)}));await wait(900);ok('a second copy, such as one under the old name, does nothing',await S(()=>document.querySelectorAll('.rv-overlay').length)==1);
 }
 ok('no page errors '+errs.join('|'),!errs.length);await b.close();
