@@ -845,7 +845,7 @@
   // As many pixels as the screen shows, so the photo is scaled once and stays sharp while turning
   function fit(width) { const n = Math.min(FULL, Math.max(200, Math.round(width * devicePixelRatio))); if (Math.abs(n - disc.width) > 2) { disc.width = disc.height = n; draw(); } }
   const text = () => ui?.refresh();
-  async function showChoice() { const c = choices[pick]; if (!c) return; const mine = job; c.url ||= await c.press(); const i = await rvLoadArtwork(c.url); if (!i) throw new Error("image"); if (mine === job && c === choices[pick]) { paint(i); onDisc = c; discOf = song.id; text(); } else giveBack(i); }
+  async function showChoice() { const c = choices[pick]; if (!c) return; const mine = job; c.url ||= await c.press(); const i = await rvLoadArtwork(c.url); if (!i) throw new Error("image"); if (late()) await ui.putAway(); if (mine === job && c === choices[pick]) { paint(i); onDisc = c; discOf = song.id; text(); } else giveBack(i); }
   const nothing = () => ls.get("token") ? "No photo of this record found. You can add your own." : "No photo of this record found. Adding a Discogs token finds many more, or use your own photo.";
   const showNone = why => { note = why; if (onDisc && !late() && age(onDisc) >= SIX_HOURS) takeOff(); text(); };
 
