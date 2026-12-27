@@ -4,6 +4,7 @@
 #   python sprites.py
 from PIL import Image, ImageFilter
 import os
+for f in ('silver','graphite'): Image.open(f'render/knob-{f}.png').resize((240,240),Image.LANCZOS).save(f'../knob-{f}.webp',quality=88,method=6)
 for n in ('arm-silver','base-silver','arm-graphite','base-graphite'):
     im=Image.open(f'render/{n}.png'); im.save(f'../{n}.webp',quality=88,method=6)
     if n.endswith('graphite'): continue  # same outline as silver, so the same shadow

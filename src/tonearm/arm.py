@@ -7,8 +7,8 @@ L = 6.6; OFF = math.radians(22)
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 sc = bpy.context.scene
-arm = bpy.data.collections.new('arm'); base = bpy.data.collections.new('base')
-sc.collection.children.link(arm); sc.collection.children.link(base)
+arm = bpy.data.collections.new('arm'); base = bpy.data.collections.new('base'); knob = bpy.data.collections.new('knob')
+for c in (arm, base, knob): sc.collection.children.link(c)
 
 def mat(name, col, metal=1.0, rough=.2, aniso=0, bump=None, coat=0, emit=None):
     m = bpy.data.materials.new(name); m.use_nodes = True
@@ -120,6 +120,12 @@ cyl(.62, .12, (0,0,.06), body, base, bevel=.045)
 cyl(.47, .10, (0,0,.17), accent, base, bevel=.02)
 cyl(.42, .22, (0,0,.26), body, base, bevel=.04)
 
+# ---------------- volume knob (its mark is drawn by the add-on, as only that turns) ----------------
+def ridges(n, r0, r1): return [((r0 if k%4 < 2 else r1)*math.cos(math.pi*k/(2*n)), (r0 if k%4 < 2 else r1)*math.sin(math.pi*k/(2*n))) for k in range(4*n)]
+cyl(.47, .05, (0,0,.025), black, knob, bevel=.015)
+prism(ridges(64, .405, .388), .04, .40, tubem, knob, bevel=.008)
+cyl(.385, .10, (0,0,.40), body, knob, bevel=.05)
+
 # ---------------- arm (turns about the origin) ----------------
 H = Matrix.Translation((0,-L,0)) @ Matrix.Rotation(-OFF, 4, 'Z')   # +y runs back along the headshell from the stylus
 def hp(x, y, z): return H @ Vector((x, y, z))
@@ -182,13 +188,14 @@ def turn_lights(deg):
     for o in sc.objects:
         if o.type == 'LIGHT': o.matrix_world = M @ o.matrix_world
     mix.inputs[1].default_value = M.to_3x3() @ Vector(mix.inputs[1].default_value)
-def shoot(name, x0, x1, y0, y1, hide):
-    for c in (arm, base): c.hide_render = c is hide
+def shoot(name, x0, x1, y0, y1, show, px=PX):
+    for c in (arm, base, knob): c.hide_render = c is not show
     co.location = ((x0+x1)/2, (y0+y1)/2, 12); cam.ortho_scale = max(x1-x0, y1-y0)
-    sc.render.resolution_x = round((x1-x0)*PX); sc.render.resolution_y = round((y1-y0)*PX)
+    sc.render.resolution_x = round((x1-x0)*px); sc.render.resolution_y = round((y1-y0)*px)
     sc.render.filepath = f'{OUT}/{name}.png'; bpy.ops.render.render(write_still=True)
 bpy.context.view_layer.update()
 turn_lights(16); bpy.context.view_layer.update()
-shoot('arm-'+FINISH, -.7, .9, -6.9, 1.0, base)
+shoot('arm-'+FINISH, -.7, .9, -6.9, 1.0, arm)
 turn_lights(-16); bpy.context.view_layer.update()
-shoot('base-'+FINISH, -.8, .8, -.8, .8, arm)
+shoot('base-'+FINISH, -.8, .8, -.8, .8, base)
+shoot('knob-'+FINISH, -.5, .5, -.5, .5, knob, 360)
