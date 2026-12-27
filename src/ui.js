@@ -962,6 +962,8 @@ function createSpinylUI(engine) {
   let heldTimer = 0;
   const waitFor = (progress) => {
     held = { progress, until: performance.now() + 2500 };
+    // Asked for here, so it is no passing word of Spotify's: without this the arm swung to its rest and back when let go
+    [sure, doubt] = [{ progress, playing: progress !== null }, null];
     clearTimeout(heldTimer);
     heldTimer = setTimeout(tick, 2520); // in case Spotify never gets there
   };

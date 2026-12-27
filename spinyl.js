@@ -7,7 +7,7 @@
   if (!S || !S.Player || !S.Player.data || !S.Platform || !document.body) { setTimeout(spinyl, 300); return; }
   if (window.__realVinyl) return;
 
-  const VERSION = "e52c4ad";
+  const VERSION = "50f7486";
   const LEFT_OUT = ""; // only tools/memory-test.ps1 fills this in: parts that stay off, to see what each one costs
   // The add-on was called Real Vinyl at first. Its stored settings and records keep that name, so nothing is lost, and so does the
   // mark on the page, so an old copy and a new one never run together.
@@ -2221,6 +2221,8 @@ function createSpinylUI(engine) {
   let heldTimer = 0;
   const waitFor = (progress) => {
     held = { progress, until: performance.now() + 2500 };
+    // Asked for here, so it is no passing word of Spotify's: without this the arm swung to its rest and back when let go
+    [sure, doubt] = [{ progress, playing: progress !== null }, null];
     clearTimeout(heldTimer);
     heldTimer = setTimeout(tick, 2520); // in case Spotify never gets there
   };
