@@ -7,7 +7,7 @@
   if (!S || !S.Player || !S.Player.data || !S.Platform || !document.body) { setTimeout(realVinyl, 300); return; }
   if (window.__realVinyl) return;
 
-  const VERSION = "a1e12b3";
+  const VERSION = "891fde7";
   const LEFT_OUT = ""; // only tools/memory-test.ps1 fills this in: parts that stay off, to see what each one costs
   const KEY = "real-vinyl:", SIZE = 900, FULL = 1080, SIX_HOURS = 6 * 3600e3;
   const ls = { get: k => { try { return localStorage.getItem(KEY + k); } catch { return null; } },
@@ -1181,19 +1181,28 @@
   function run() { if (!running) { running = true; last = performance.now(); requestAnimationFrame(frame); } }
   // Nothing turns: look again a few times a second only, or as soon as something happens
   let pause = 0;
-  function wake() { if (!pause) return; clearTimeout(pause); pause = 0; last = performance.now(); requestAnimationFrame(frame); }
+  // At its normal speed the record is turned by the browser's graphics side alone. Set anew in every frame, its angle made the
+  // whole page be gone over each time, and Spotify's large page piled up hundreds of megabytes of leftovers from that.
+  let glide = null;
+  const angle = () => glide ? (ang + SPIN * (glide.currentTime || 0) / 1000) % 360 : ang;
+  function stopGlide() { if (!glide) return; ang = angle(); disc.style.transform = `rotate(${ang}deg)`; glide.cancel(); glide = null; }
+  const playsOn = () => soon && performance.now() < soon.until ? soon.on : S.Player.isPlaying();
+  const gliding = () => ui.isOn() && ui.isShown() && !document.hidden && !inHand && !flick && Math.abs(owed) < 0.05 && Math.abs(vel - SPIN) < 0.5 && playsOn();
+  function watchGlide() { crackle(S.Player.isPlaying() && choices.length > 0); if (gliding()) pause = setTimeout(watchGlide, 300); else wake(); }
+  function wake() { if (!pause) return; stopGlide(); clearTimeout(pause); pause = 0; last = performance.now(); requestAnimationFrame(frame); }
   S.Player.addEventListener("onplaypause", wake); document.addEventListener("visibilitychange", wake);
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     if (ui.isShown() && !inHand) {
-      const on = soon && now < soon.until ? soon.on : S.Player.isPlaying(); const to = on ? SPIN : 0; vel += (to - vel) * (1 - Math.exp(-dt / (flick ? 0.8 : on ? 0.35 : 0.6)));
+      const on = playsOn(), to = on ? SPIN : 0; vel += (to - vel) * (1 - Math.exp(-dt / (flick ? 0.8 : on ? 0.35 : 0.6)));
       if (Math.abs(vel - to) < 15) flick = false; if (!on && Math.abs(vel) < 0.4) vel = 0;
       const step = owed * (1 - Math.exp(-dt / 0.12)); owed -= step;
       ang = (ang + vel * dt + step) % 360; disc.style.transform = `rotate(${ang}deg)`;
     }
     crackle(S.Player.isPlaying() && choices.length > 0);
-    if (!ui.isOn() || LEFT_OUT.includes("motion")) running = false;
+    if (!ui.isOn() || LEFT_OUT.includes("motion") || LEFT_OUT.includes("turn")) running = false;
     else if (document.hidden || !ui.isShown() || (!vel && !inHand && Math.abs(owed) < 0.05 && !S.Player.isPlaying())) pause = setTimeout(wake, 300);
+    else if (gliding()) { vel = SPIN; owed = 0; glide = disc.animate([{ transform: `rotate(${ang}deg)` }, { transform: `rotate(${ang + 360}deg)` }], { duration: 360 / SPIN * 1000, iterations: Infinity }); pause = setTimeout(watchGlide, 300); }
     else requestAnimationFrame(frame);
   }
 
@@ -1643,6 +1652,16 @@ function rvPaintBackground(cover, record) {
   return { canvas, usesRecord, average: `rgb(${average.map(Math.round).join(" ")})` };
 }
 
+async function rvAsPicture(canvas) {
+  const img = new Image();
+  img.alt = "";
+  const address = URL.createObjectURL(await new Promise((done) => canvas.toBlob(done, "image/png")));
+  img.src = address;
+  await img.decode().catch(() => {});
+  URL.revokeObjectURL(address);
+  return img;
+}
+
 /* Opens a picture in a worker, as a bitmap that can be given back with close(). Chromium keeps what an <img> has decoded long after
  * its use, five megabytes for each record, and after some songs that adds up to hundreds. */
 const rvOpening = { worker: null, waiting: new Map(), count: 0, rest: 0 };
@@ -2063,13 +2082,13 @@ img[data-rv-cover] { opacity: 0 !important; }
 .rv-bg::after { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent 55%, rgb(0 0 0 / .35)); }
 .rv-bg div { position: absolute; inset: 0; }
 .rv-bg .rv-new { animation: rv-in 1.2s ease both; } /* over the last one, and not again when the view changes */
-.rv-bg canvas { position: absolute; left: 50%; top: 50%; width: 150cqmax; height: 150cqmax; margin: -75cqmax 0 0 -75cqmax; animation: rv-drift 38s ease-in-out infinite alternate; }
-.rv-bg canvas + canvas { opacity: .22; animation-duration: 53s; animation-direction: alternate-reverse; }
-.rv-bg:not(.rv-playing) canvas { animation-play-state: paused; }
+.rv-bg img { max-width: none; position: absolute; left: 50%; top: 50%; width: 150cqmax; height: 150cqmax; margin: -75cqmax 0 0 -75cqmax; animation: rv-drift 38s ease-in-out infinite alternate; }
+.rv-bg img + img { opacity: .22; animation-duration: 53s; animation-direction: alternate-reverse; }
+.rv-bg:not(.rv-playing) img { animation-play-state: paused; }
 @keyframes rv-in { from { opacity: 0; } }
 /* A slow sway: a full turn would mix opposite colors into grey. */
 @keyframes rv-drift { from { transform: rotate(-22deg); } to { transform: rotate(22deg) scale(1.12); } }
-@media (prefers-reduced-motion: reduce) { .rv-bg canvas { animation: none; } .rv-smooth, .rv-smooth > * { transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { .rv-bg img { animation: none; } .rv-smooth, .rv-smooth > * { transition: none !important; } }
 [data-rv-tint] { --section-background-base: rgb(255 255 255 / .08); --background-tinted-base: rgb(255 255 255 / .08); }
 /* the panel's header stays opaque once text scrolls under it */
 [data-rv-tint] [data-npv-root] > :first-child { --background-base: var(--rv-head); }
@@ -3025,7 +3044,7 @@ function createRealVinylUI(engine) {
 
   async function applyTint() {
     if (!mounted || holding) return;
-    if (!tintOn || engine.leavesOut("motion")) return showTint(false);
+    if (!tintOn || engine.leavesOut("motion") || engine.leavesOut("back")) return showTint(false);
     // The last colors stay until the new ones are ready
     if (backdrop.lastElementChild) showTint(true);
     // The same artwork has another address in each view, and the one in full screen can't always be read. So go by the artwork itself.
@@ -3049,15 +3068,20 @@ function createRealVinylUI(engine) {
         if (needsRecord) return applyTint();
         colorsFor = url;
       }
-      const old = [...backdrop.children];
       if (made) {
         const second = made.canvas.cloneNode();
         const ctx = second.getContext("2d");
         ctx.setTransform(-1, 0, 0, 1, second.width, 0);
         ctx.drawImage(made.canvas, 0, 0);
+        // Plain pictures, as a drawing area is handed to the graphics side again and again
+        const now = colorsFor;
+        const pictures = await Promise.all([made.canvas, second].map(rvAsPicture));
+        giveBack(made.canvas, second);
+        if (colorsFor !== now) return;
+        const old = [...backdrop.children];
         const layer = document.createElement("div");
         if (old.length) layer.className = "rv-new", setTimeout(() => (layer.className = ""), 1300);
-        layer.append(made.canvas, second);
+        layer.append(...pictures);
         backdrop.append(layer);
         document.documentElement.style.setProperty("--rv-head", made.average);
         setTimeout(() => old.forEach((el) => el.remove()), 1300);
@@ -3522,9 +3546,10 @@ function createRealVinylUI(engine) {
     element: disc,
     settings: ls,
     fit,
-    grab: () => { inHand = true; vel = owed = 0; },
+    grab: () => { stopGlide(); inHand = true; vel = owed = 0; },
     turn: by => { ang = (ang + by) % 360; disc.style.transform = `rotate(${ang}deg)`; },
     letGo: speed => { inHand = false; vel = Math.max(-1100, Math.min(1100, speed)); flick = Math.abs(vel) > 150; wake(); },
+    getAngle: angle,
     push: by => { owed += by; wake(); },
     expect: on => { soon = { on, until: performance.now() + 800 }; wake(); },
     getTimes: () => `${(lastLog?.took || []).map(t => t.join(" ")).join(", ") || "-"}${Object.values(servers).some(n => n <= -3) ? ", photos through the proxy" : ""}`,

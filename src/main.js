@@ -979,19 +979,28 @@
   function run() { if (!running) { running = true; last = performance.now(); requestAnimationFrame(frame); } }
   // Nothing turns: look again a few times a second only, or as soon as something happens
   let pause = 0;
-  function wake() { if (!pause) return; clearTimeout(pause); pause = 0; last = performance.now(); requestAnimationFrame(frame); }
+  // At its normal speed the record is turned by the browser's graphics side alone. Set anew in every frame, its angle made the
+  // whole page be gone over each time, and Spotify's large page piled up hundreds of megabytes of leftovers from that.
+  let glide = null;
+  const angle = () => glide ? (ang + SPIN * (glide.currentTime || 0) / 1000) % 360 : ang;
+  function stopGlide() { if (!glide) return; ang = angle(); disc.style.transform = `rotate(${ang}deg)`; glide.cancel(); glide = null; }
+  const playsOn = () => soon && performance.now() < soon.until ? soon.on : S.Player.isPlaying();
+  const gliding = () => ui.isOn() && ui.isShown() && !document.hidden && !inHand && !flick && Math.abs(owed) < 0.05 && Math.abs(vel - SPIN) < 0.5 && playsOn();
+  function watchGlide() { crackle(S.Player.isPlaying() && choices.length > 0); if (gliding()) pause = setTimeout(watchGlide, 300); else wake(); }
+  function wake() { if (!pause) return; stopGlide(); clearTimeout(pause); pause = 0; last = performance.now(); requestAnimationFrame(frame); }
   S.Player.addEventListener("onplaypause", wake); document.addEventListener("visibilitychange", wake);
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     if (ui.isShown() && !inHand) {
-      const on = soon && now < soon.until ? soon.on : S.Player.isPlaying(); const to = on ? SPIN : 0; vel += (to - vel) * (1 - Math.exp(-dt / (flick ? 0.8 : on ? 0.35 : 0.6)));
+      const on = playsOn(), to = on ? SPIN : 0; vel += (to - vel) * (1 - Math.exp(-dt / (flick ? 0.8 : on ? 0.35 : 0.6)));
       if (Math.abs(vel - to) < 15) flick = false; if (!on && Math.abs(vel) < 0.4) vel = 0;
       const step = owed * (1 - Math.exp(-dt / 0.12)); owed -= step;
       ang = (ang + vel * dt + step) % 360; disc.style.transform = `rotate(${ang}deg)`;
     }
     crackle(S.Player.isPlaying() && choices.length > 0);
-    if (!ui.isOn() || LEFT_OUT.includes("motion")) running = false;
+    if (!ui.isOn() || LEFT_OUT.includes("motion") || LEFT_OUT.includes("turn")) running = false;
     else if (document.hidden || !ui.isShown() || (!vel && !inHand && Math.abs(owed) < 0.05 && !S.Player.isPlaying())) pause = setTimeout(wake, 300);
+    else if (gliding()) { vel = SPIN; owed = 0; glide = disc.animate([{ transform: `rotate(${ang}deg)` }, { transform: `rotate(${ang + 360}deg)` }], { duration: 360 / SPIN * 1000, iterations: Infinity }); pause = setTimeout(watchGlide, 300); }
     else requestAnimationFrame(frame);
   }
 
@@ -1034,9 +1043,10 @@
     element: disc,
     settings: ls,
     fit,
-    grab: () => { inHand = true; vel = owed = 0; },
+    grab: () => { stopGlide(); inHand = true; vel = owed = 0; },
     turn: by => { ang = (ang + by) % 360; disc.style.transform = `rotate(${ang}deg)`; },
     letGo: speed => { inHand = false; vel = Math.max(-1100, Math.min(1100, speed)); flick = Math.abs(vel) > 150; wake(); },
+    getAngle: angle,
     push: by => { owed += by; wake(); },
     expect: on => { soon = { on, until: performance.now() + 800 }; wake(); },
     getTimes: () => `${(lastLog?.took || []).map(t => t.join(" ")).join(", ") || "-"}${Object.values(servers).some(n => n <= -3) ? ", photos through the proxy" : ""}`,

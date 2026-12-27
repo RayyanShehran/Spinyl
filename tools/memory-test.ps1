@@ -1,7 +1,7 @@
-# Compares Spotify's memory while songs are skipped: with all of Real Vinyl, then with fewer and fewer of its parts, then without it.
+# Compares Spotify's memory while songs are skipped: with all of Real Vinyl, then without some of its parts, then without it.
 # It restarts Spotify each time, skips songs by itself, and always puts Real Vinyl back at the end.
-#   -Only all,none   runs just these. The others are ahead, photos and motion.
-param([string[]]$Only = @("all", "ahead", "photos", "motion", "none"), [int]$Skips = 15, [int]$Every = 4, [int]$Settle = 60)
+#   -Only all,none   runs just these. The others are in $parts below.
+param([string[]]$Only = @("all", "noturn", "noback", "none"), [int]$Skips = 15, [int]$Every = 4, [int]$Settle = 60)
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot
 $out = Join-Path ([IO.Path]::GetTempPath()) "real-vinyl-memory.txt"
@@ -55,12 +55,14 @@ function Write-Row($name, $when) {
   Write-Host $line
   $script:lines += $line
 }
-# What each run leaves out, on top of the one before it
+# What each run leaves out
 $parts = @{
   all    = ""
+  noturn = "turn"                # the record stands still
+  noback = "back"                # no album colors in the background
   ahead  = "ahead"               # albums from the queue, downloads and the ones played most aren't prepared
-  photos = "ahead photos"        # and nothing is looked up: made-up records only
-  motion = "ahead photos motion" # and no turning and no background
+  photos = "ahead photos"        # the same, and nothing is looked up: made-up records only
+  motion = "ahead photos motion" # the same, and no turning and no background
 }
 function Install-With($leftOut) {
   $code = [IO.File]::ReadAllText((Join-Path $root "real-vinyl.js"))

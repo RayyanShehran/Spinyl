@@ -434,6 +434,16 @@ function rvPaintBackground(cover, record) {
   return { canvas, usesRecord, average: `rgb(${average.map(Math.round).join(" ")})` };
 }
 
+async function rvAsPicture(canvas) {
+  const img = new Image();
+  img.alt = "";
+  const address = URL.createObjectURL(await new Promise((done) => canvas.toBlob(done, "image/png")));
+  img.src = address;
+  await img.decode().catch(() => {});
+  URL.revokeObjectURL(address);
+  return img;
+}
+
 /* Opens a picture in a worker, as a bitmap that can be given back with close(). Chromium keeps what an <img> has decoded long after
  * its use, five megabytes for each record, and after some songs that adds up to hundreds. */
 const rvOpening = { worker: null, waiting: new Map(), count: 0, rest: 0 };
@@ -854,13 +864,13 @@ img[data-rv-cover] { opacity: 0 !important; }
 .rv-bg::after { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent 55%, rgb(0 0 0 / .35)); }
 .rv-bg div { position: absolute; inset: 0; }
 .rv-bg .rv-new { animation: rv-in 1.2s ease both; } /* over the last one, and not again when the view changes */
-.rv-bg canvas { position: absolute; left: 50%; top: 50%; width: 150cqmax; height: 150cqmax; margin: -75cqmax 0 0 -75cqmax; animation: rv-drift 38s ease-in-out infinite alternate; }
-.rv-bg canvas + canvas { opacity: .22; animation-duration: 53s; animation-direction: alternate-reverse; }
-.rv-bg:not(.rv-playing) canvas { animation-play-state: paused; }
+.rv-bg img { max-width: none; position: absolute; left: 50%; top: 50%; width: 150cqmax; height: 150cqmax; margin: -75cqmax 0 0 -75cqmax; animation: rv-drift 38s ease-in-out infinite alternate; }
+.rv-bg img + img { opacity: .22; animation-duration: 53s; animation-direction: alternate-reverse; }
+.rv-bg:not(.rv-playing) img { animation-play-state: paused; }
 @keyframes rv-in { from { opacity: 0; } }
 /* A slow sway: a full turn would mix opposite colors into grey. */
 @keyframes rv-drift { from { transform: rotate(-22deg); } to { transform: rotate(22deg) scale(1.12); } }
-@media (prefers-reduced-motion: reduce) { .rv-bg canvas { animation: none; } .rv-smooth, .rv-smooth > * { transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { .rv-bg img { animation: none; } .rv-smooth, .rv-smooth > * { transition: none !important; } }
 [data-rv-tint] { --section-background-base: rgb(255 255 255 / .08); --background-tinted-base: rgb(255 255 255 / .08); }
 /* the panel's header stays opaque once text scrolls under it */
 [data-rv-tint] [data-npv-root] > :first-child { --background-base: var(--rv-head); }
@@ -1816,7 +1826,7 @@ function createRealVinylUI(engine) {
 
   async function applyTint() {
     if (!mounted || holding) return;
-    if (!tintOn || engine.leavesOut("motion")) return showTint(false);
+    if (!tintOn || engine.leavesOut("motion") || engine.leavesOut("back")) return showTint(false);
     // The last colors stay until the new ones are ready
     if (backdrop.lastElementChild) showTint(true);
     // The same artwork has another address in each view, and the one in full screen can't always be read. So go by the artwork itself.
@@ -1840,15 +1850,20 @@ function createRealVinylUI(engine) {
         if (needsRecord) return applyTint();
         colorsFor = url;
       }
-      const old = [...backdrop.children];
       if (made) {
         const second = made.canvas.cloneNode();
         const ctx = second.getContext("2d");
         ctx.setTransform(-1, 0, 0, 1, second.width, 0);
         ctx.drawImage(made.canvas, 0, 0);
+        // Plain pictures, as a drawing area is handed to the graphics side again and again
+        const now = colorsFor;
+        const pictures = await Promise.all([made.canvas, second].map(rvAsPicture));
+        giveBack(made.canvas, second);
+        if (colorsFor !== now) return;
+        const old = [...backdrop.children];
         const layer = document.createElement("div");
         if (old.length) layer.className = "rv-new", setTimeout(() => (layer.className = ""), 1300);
-        layer.append(made.canvas, second);
+        layer.append(...pictures);
         backdrop.append(layer);
         document.documentElement.style.setProperty("--rv-head", made.average);
         setTimeout(() => old.forEach((el) => el.remove()), 1300);
