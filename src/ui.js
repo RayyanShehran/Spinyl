@@ -700,7 +700,7 @@ function rvFreeBox(img, root, host, both, arm, inPanel, mid) {
   const others = [];
   let cards = false;
   for (const el of root.querySelectorAll("*")) {
-    if (host.contains(el) || el.contains(host) || el.closest(".rv-bg, .rv-credit, [data-rv-hush]")) continue;
+    if (host.contains(el) || el.contains(host) || el.closest(".rv-bg, .rv-credit, .rv-lyrics, .rv-below, [data-rv-hush]")) continue; // the lyrics are on their way out
     const text = [...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim());
     const sticky = getComputedStyle(el).position === "sticky"; // a header the record would slide under
     let r = el.getBoundingClientRect();
@@ -867,13 +867,21 @@ img[data-rv-cover] { opacity: 0 !important; }
 .rv-wait.rv-both > .rv-record { left: var(--rv-side); transition: left .42s cubic-bezier(.5, 0, .25, 1), opacity 0s .42s; }
 .rv-swap.rv-both:not(.rv-wait) > .rv-record { transition: left .6s cubic-bezier(.25, 0, .1, 1), opacity 0s; }
 .rv-swap.rv-both:not(.rv-wait) > :is(.rv-tonearm, .rv-deck) { transition: opacity .3s .2s; }
-.rv-wait:not(.rv-both) > .rv-record { transition: opacity .25s .15s; } /* the cover is in front, so nothing shines through halfway */
-.rv-swap:not(.rv-wait, .rv-both) > .rv-sleeve { transition: opacity .3s .15s; }
+/* On its own the record turns into the cover in one spot: both become as large as the other while the cover, in front, takes on or
+ * loses its corners. The record stays just inside it. */
+.rv-swap { overflow: visible; }
+.rv-swap:not(.rv-both) > .rv-sleeve { left: var(--rv-x); border-radius: 50%; }
+.rv-swap:not(.rv-both) > .rv-record { transition: translate .6s cubic-bezier(.3, 0, .1, 1), scale .6s cubic-bezier(.3, 0, .1, 1), opacity 0s; }
+.rv-swap:not(.rv-both) > .rv-sleeve { transition: left .6s cubic-bezier(.3, 0, .1, 1), top .6s cubic-bezier(.3, 0, .1, 1), width .6s cubic-bezier(.3, 0, .1, 1), height .6s cubic-bezier(.3, 0, .1, 1), border-radius .6s cubic-bezier(.3, 0, .1, 1), box-shadow .6s, opacity .3s .12s ease; }
+.rv-swap:not(.rv-both) > :is(.rv-tonearm, .rv-deck) { transition: opacity .2s; }
+.rv-swap:not(.rv-both, .rv-wait) > :is(.rv-tonearm, .rv-deck) { transition: opacity .3s .3s; }
+.rv-wait:not(.rv-both) > .rv-record { scale: var(--rv-cs); translate: calc(var(--rv-cl) + var(--rv-cw) / 2 - var(--rv-x) - var(--rv-s) / 2) calc(var(--rv-ct) + var(--rv-cw) / 2 - var(--rv-s) / 2); }
+.rv-swap.rv-wait:not(.rv-both) > .rv-record { transition: translate .6s cubic-bezier(.3, 0, .1, 1), scale .6s cubic-bezier(.3, 0, .1, 1), opacity 0s .6s; }
+.rv-swap.rv-wait:not(.rv-both) > .rv-sleeve { transition-delay: 0s; }
 .rv-overlay > .rv-last { opacity: 0; box-shadow: none; pointer-events: none; animation: rv-leave .35s ease-in-out; }
 .rv-disc.rv-last { opacity: 0; will-change: auto; animation: rv-leave .4s ease-in-out; }
 @keyframes rv-leave { from { opacity: 1; } }
 .rv-wait:not(.rv-both) > .rv-sleeve { left: var(--rv-cl); top: var(--rv-ct); width: var(--rv-cw) !important; height: var(--rv-cw) !important; opacity: 1; border-radius: 12px; box-shadow: 0 24px 48px rgb(0 0 0 / .35); }
-.rv-swap:not(.rv-wait, .rv-both) > .rv-sleeve { left: var(--rv-cl); top: var(--rv-ct); width: var(--rv-cw) !important; height: var(--rv-cw) !important; border-radius: 12px; }
 /* Its inner line keeps a black record visible on Spotify's dark panel. */
 .rv-record::before { content: ""; position: absolute; inset: 0; border-radius: 50%;
   z-index: 1; pointer-events: none; box-shadow: calc(var(--rv-s) * .012) calc(var(--rv-s) * .016) calc(var(--rv-s) * .04) rgb(0 0 0 / .5), inset 0 0 0 1px rgb(255 255 255 / .14); }
@@ -919,6 +927,7 @@ img[data-rv-cover] { opacity: 0 !important; }
 .rv-full:has(> .rv-held, > .rv-out) { overflow: visible; } /* the arm can be pushed further out than the record's layer */
 .rv-full { --rv-edge: -200px; }
 .rv-more { translate: var(--rv-btn-x, 0) var(--rv-btn-y, 0); } /* back on screen when the record is partly off it */
+.rv-smooth > .rv-more { transition: opacity .15s, left .55s cubic-bezier(.3, 0, .1, 1), translate .55s cubic-bezier(.3, 0, .1, 1); }
 .rv-bars { top: 40px; }
 .rv-ly { top: 80px; }
 .rv-ly[aria-pressed="true"], .rv-ly[aria-pressed="true"]:hover { background: #fff; color: #111; }
@@ -959,7 +968,7 @@ img[data-rv-cover] { opacity: 0 !important; }
 /* The lyrics beside the record */
 .rv-title.rv-below { left: 41vw; } /* under the lyrics, which end above it */
 .rv-lyrics { position: absolute; z-index: 2; top: 0; bottom: 0; left: var(--rv-from); right: 4vw; overflow: hidden auto; scrollbar-width: none; overscroll-behavior: contain;
-  font-size: var(--rv-size); color: #fff; animation: rv-in .5s ease both; mask-image: linear-gradient(transparent 4%, #000 22%, #000 78%, transparent 96%); }
+  font-size: var(--rv-size); color: #fff; animation: rv-in .4s ease .3s both; /* once the record has made room */ mask-image: linear-gradient(transparent 4%, #000 22%, #000 78%, transparent 96%); }
 .rv-lyrics::-webkit-scrollbar { display: none; }
 .rv-lyrics.rv-short { bottom: 100px; mask-image: linear-gradient(transparent 4%, #000 22%, #000 78%, transparent); }
 .rv-lyrics::before, .rv-lyrics::after { content: ""; display: block; height: 48vh; }
@@ -1351,24 +1360,56 @@ function createSpinylUI(engine) {
     if (!words.lines.length && lyricsOn && bare && !retry) Spicetify.showNotification?.(found ? "Spotify has no lyrics for this song." : "The lyrics can't be loaded right now.");
     showLyrics();
   }
+  let changing = false; // see change
+  let titleRoom = "";
+  let titleMove = null; // the song's name fading out, to come back in its other place
+  function moveTitle(below, room) {
+    const settle = () => {
+      titleMove = null;
+      title.classList.toggle("rv-below", below);
+      title.style.maxWidth = room;
+    };
+    if (titleMove) titleMove.onfinish = null, titleMove.cancel();
+    if (title.classList.contains("rv-below") === below || changing === "view" || !title.isConnected || matchMedia("(prefers-reduced-motion: reduce)").matches) return settle();
+    titleMove = title.animate([{ opacity: getComputedStyle(title).opacity }, { opacity: 0, offset: 0.75 }, { opacity: 0 }], 170);
+    titleMove.onfinish = () => (settle(), title.animate({ opacity: 0, offset: 0 }, { duration: 300, delay: 110, fill: "backwards", easing: "ease-out" }));
+  }
+  // They fade out while the record comes back
+  function dropWords() {
+    const { box } = words;
+    if (!box.isConnected || words.leaving) return;
+    const leaving = (words.leaving = box.animate({ opacity: [getComputedStyle(box).opacity, 0] }, { duration: 180, easing: "ease-out", fill: "forwards" }));
+    leaving.onfinish = () => {
+      box.remove();
+      leaving.cancel();
+      words.leaving = null;
+    };
+  }
   function showLyrics() {
     if (lyricsOn && bare) readLyrics();
     const on = wanted();
     lyricsButton.setAttribute("aria-pressed", String(lyricsOn && !!bare));
     const edge = on && lyricsLook === "edge";
-    title.classList.toggle("rv-below", edge);
-    words.box.classList.toggle("rv-short", edge);
     if (on) {
+      words.box.classList.toggle("rv-short", edge);
       if (words.box.parentElement !== mounted.root) mounted.root.append(words.box), (words.at = -1);
       words.box.style.setProperty("--rv-from", edge ? "41vw" : "53.5vw");
       words.box.style.setProperty("--rv-size", `clamp(22px, ${edge ? "min(3.1vw, 5.6vh)" : "min(2.4vw, 4.3vh)"}, 84px)`);
-      title.style.maxWidth = "42vw";
+      if (words.leaving) {
+        // Back before they were gone
+        const { opacity } = getComputedStyle(words.box);
+        words.leaving.onfinish = null;
+        words.leaving.cancel();
+        words.leaving = null;
+        words.box.animate({ opacity, offset: 0 }, { duration: 400, delay: 200, fill: "backwards" });
+      }
       followSong();
-    } else words.box.remove();
+    } else dropWords();
+    moveTitle(edge, on ? "42vw" : titleRoom);
     if (on !== words.shown) {
       words.shown = on;
       document.documentElement.toggleAttribute("data-rv-words", on);
-      place(true);
+      if (!changing) place(true);
       applyTint(); // what the rules for the lyrics kept clear
     }
   }
@@ -1508,7 +1549,7 @@ function createSpinylUI(engine) {
     setTimeout(() => root.removeAttribute("data-rv-calm"), 100);
     for (const name of ["--rv-left", "--rv-top"]) bare.root.style.removeProperty(name);
     title.remove();
-    words.box.remove();
+    dropWords();
     words.shown = false;
     bare = null;
     lyricsButton.setAttribute("aria-pressed", "false");
@@ -1561,7 +1602,7 @@ function createSpinylUI(engine) {
       nameSong();
       // Beside the record, or below it where there is more room
       const c = mounted.img.getBoundingClientRect();
-      title.style.maxWidth = `${Math.max(c.left - 32 - c.width * 0.18, 180)}px`;
+      titleRoom = `${Math.max(c.left - 32 - c.width * 0.18, 180)}px`;
       showLyrics();
     }
     const label = bare ? "Show Spotify's controls (Esc)" : "Hide Spotify's controls";
@@ -1573,6 +1614,7 @@ function createSpinylUI(engine) {
   function change() {
     const page = document.documentElement;
     const from = mounted && !holding && overlay.getBoundingClientRect();
+    const places = credit.style.left + credit.style.top;
     clearTimeout(fading);
     fading = setTimeout(() => {
       fading = 0;
@@ -1581,8 +1623,15 @@ function createSpinylUI(engine) {
       if (mounted && !holding) place(true); // cards may have come up from below meanwhile
     }, 400);
     page.setAttribute("data-rv-fade", "");
-    applyClean();
-    place(true, from);
+    const was = bare?.root;
+    changing = was ? "words" : "view";
+    try {
+      applyClean();
+    } finally {
+      changing = false;
+    }
+    place(true, was === bare?.root ? undefined : from); // on the same page it goes on from where it is by itself
+    if (places !== credit.style.left + credit.style.top) credit.animate({ opacity: 0, offset: 0 }, { duration: 400, easing: "ease-in" });
     applyTint();
   }
   function peek(on) {
@@ -1711,11 +1760,13 @@ function createSpinylUI(engine) {
     if (smooth === true) {
       if (from?.width) {
         overlay.classList.remove("rv-smooth");
+        overlay.style.transition = "none"; // also ends a movement that is still going on
         const now = overlay.getBoundingClientRect();
         const scale = overlay.offsetWidth / now.width;
         overlay.style.left = `${parseFloat(overlay.style.left) + (from.left - now.left) * scale}px`;
         overlay.style.top = `${parseFloat(overlay.style.top) + (from.top - now.top) * scale}px`;
         overlay.offsetWidth;
+        overlay.style.transition = "";
       }
       overlay.classList.add("rv-smooth");
       clearTimeout(smoothTimer);
@@ -1743,6 +1794,7 @@ function createSpinylUI(engine) {
     // Where the cover goes while the record is away
     const c = beside ? boxByLyrics(false) : a;
     for (const [name, v] of [["--rv-cl", c.left - box.left + side], ["--rv-ct", c.top - box.top], ["--rv-cw", c.width]]) overlay.style.setProperty(name, `${v * k}px`);
+    overlay.style.setProperty("--rv-cs", c.width / box.height * 0.98);
     overlay.style.setProperty("--rv-lone", `${two ? (a.left + a.width / 2 - box.left - box.height / 2) * k : 0}px`);
     placeCredit(box, k, known?.credit);
     if (!moving && spots.has(key)) spots.get(key).credit = [credit.style.left, credit.style.top];
@@ -2566,10 +2618,15 @@ function createSpinylUI(engine) {
     if (on && !turn && !overlay.classList.contains("rv-lone")) loneTimer = setTimeout(() => { // not if the next record is only a moment late
       overlay.classList.add("rv-lone");
       holdLonger();
-    }, 350);
+    }, 220);
     if (on === waiting()) return;
     overlay.offsetWidth; // start from what is shown now
-    overlay.classList.add("rv-swap");
+    if (!overlay.classList.contains("rv-swap")) {
+      sleeve.style.transition = "none"; // out of sight it takes the shape it starts from
+      overlay.classList.add("rv-swap");
+      sleeve.offsetWidth;
+      sleeve.style.transition = "";
+    }
     overlay.classList.toggle("rv-wait", on);
     if (!on) overlay.classList.remove("rv-lone");
     credit.style.visibility = on || unplaced ? "hidden" : "";
