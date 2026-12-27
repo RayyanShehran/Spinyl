@@ -7,7 +7,7 @@
   if (!S || !S.Player || !S.Player.data || !S.Platform || !document.body) { setTimeout(spinyl, 300); return; }
   if (window.__realVinyl) return;
 
-  const VERSION = "867e27e";
+  const VERSION = "9957bcc";
   const LEFT_OUT = ""; // only tools/memory-test.ps1 fills this in: parts that stay off, to see what each one costs
   // The add-on was called Real Vinyl at first. Its stored settings and records keep that name, so nothing is lost, and so does the
   // mark on the page, so an old copy and a new one never run together.
@@ -1579,7 +1579,7 @@ function rvCreateKnob({ getLevel, onChange }) {
   };
   /* By the wheel, on the record as well. A notch is 5%, and a touchpad's small steps add up to the same. */
   const onWheel = (e) => {
-    if (e.ctrlKey || root.hidden || !root.checkVisibility()) return;
+    if (e.ctrlKey || root.hidden || !root.checkVisibility({ opacityProperty: true })) return;
     refresh();
     if (level === null) return;
     e.preventDefault();
@@ -2100,7 +2100,8 @@ img[data-rv-cover] { opacity: 0 !important; }
 :is([data-rv-words], [data-rv-held]) [data-rv-stage] img:not(.rv-bg, .rv-credit, .rv-title, .rv-lyrics, .rv-overlay, .rv-menu, .rv-bg *, .rv-credit *, .rv-title *, .rv-lyrics *, .rv-overlay *, .rv-menu *) { opacity: 0 !important; }
 
 /* --rv-s is the record's width, --rv-x how far it is moved out of the sleeve */
-.rv-overlay { position: absolute; z-index: 1; pointer-events: none; overflow-x: clip; overflow-y: visible; transition: translate .6s cubic-bezier(.25, 0, .1, 1); }
+.rv-overlay { position: absolute; z-index: 1; pointer-events: none; overflow-x: clip; overflow-y: visible;
+  transition: all 0s, translate .6s cubic-bezier(.25, 0, .1, 1); } /* "all": a change of view that has begun runs on when another one starts */
 .rv-overlay.rv-smooth, .rv-smooth > :is(.rv-record, .rv-tonearm, .rv-deck, .rv-sleeve) {
   transition: left .55s cubic-bezier(.3, 0, .1, 1), top .55s cubic-bezier(.3, 0, .1, 1), width .55s cubic-bezier(.3, 0, .1, 1), height .55s cubic-bezier(.3, 0, .1, 1), opacity .4s, translate .5s cubic-bezier(.3, 0, .1, 1); }
 .rv-record, .rv-tonearm, .rv-deck { position: absolute; top: 0; left: var(--rv-x); width: var(--rv-s); height: var(--rv-s); }
@@ -2115,17 +2116,16 @@ img[data-rv-cover] { opacity: 0 !important; }
 .rv-overlay.rv-cover { overflow: visible; } /* beside the lyrics until there is a record */
 /* Another album. Beside its cover the last record goes back into its sleeve, the covers change, and the new record comes out. The
  * record alone fades into the next one, or into the cover until there is one. */
-.rv-swap > :is(.rv-record, .rv-tonearm, .rv-sleeve) { transition: opacity .3s; }
+/* The volume knob comes and goes with the arm, as nothing else is left of the turntable then. */
+.rv-swap > :is(.rv-record, .rv-tonearm, .rv-deck, .rv-sleeve) { transition: opacity .3s; }
 .rv-wait { overflow: visible; }
 .rv-lone.rv-both { translate: var(--rv-lone) 0; } /* a cover without its record is in the middle */
-.rv-overlay > .rv-deck { transition: translate .6s cubic-bezier(.25, 0, .1, 1); }
-.rv-lone.rv-both > .rv-deck { translate: calc(-1 * var(--rv-lone)) 0; } /* the knob stays where it is */
 .rv-wait > :is(.rv-record, .rv-tonearm) { pointer-events: none; }
-.rv-wait > .rv-record, .rv-wait:not(.rv-both) > .rv-tonearm, .rv-lone > .rv-tonearm { opacity: 0; }
-.rv-wait > .rv-tonearm * { pointer-events: none; }
+.rv-wait > .rv-record, .rv-wait:not(.rv-both) > :is(.rv-tonearm, .rv-deck), .rv-lone > :is(.rv-tonearm, .rv-deck) { opacity: 0; }
+.rv-wait > .rv-tonearm *, .rv-wait:not(.rv-both) > .rv-deck *, .rv-lone > .rv-deck * { pointer-events: none; }
 .rv-wait.rv-both > .rv-record { left: var(--rv-side); transition: left .42s cubic-bezier(.5, 0, .25, 1), opacity 0s .42s; }
 .rv-swap.rv-both:not(.rv-wait) > .rv-record { transition: left .6s cubic-bezier(.25, 0, .1, 1), opacity 0s; }
-.rv-swap.rv-both:not(.rv-wait) > .rv-tonearm { transition: opacity .3s .2s; }
+.rv-swap.rv-both:not(.rv-wait) > :is(.rv-tonearm, .rv-deck) { transition: opacity .3s .2s; }
 .rv-wait:not(.rv-both) > .rv-record { transition: opacity .25s .15s; } /* the cover is in front, so nothing shines through halfway */
 .rv-swap:not(.rv-wait, .rv-both) > .rv-sleeve { transition: opacity .3s .15s; }
 .rv-overlay > .rv-last { opacity: 0; box-shadow: none; pointer-events: none; animation: rv-leave .35s ease-in-out; }
