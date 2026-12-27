@@ -2,11 +2,13 @@
 
 Spinyl is an add-on for the Spotify desktop app on Windows. It replaces the album cover with a photo of the album's actual vinyl record, spinning with the music. The rest of Spotify stays as it is.
 
-![Full screen: a marbled blue and orange record with a metal tonearm, the song and album name below it, on a background in the album's colors](docs/full-screen.jpg)
+![Full screen: Cameron Winter's Heavy Metal, a clear record with blue splatter and a metal tonearm beside its album cover, on a background in the cover's colors](docs/full-screen.jpg)
+
+*Cameron Winter's "Heavy Metal" in full screen, after a click on the record to show the cover beside it. Record photo and cover from the [Cover Art Archive](https://musicbrainz.org/release/779ce930-01bb-4d79-bd4b-a0bea84da781). They belong to their owners.*
 
 ![Lyrics: the record on the left, and the song's lyrics beside it with the current line in white](docs/lyrics.jpg)
 
-*Shown in the project's test page, with a record, album and lyrics made up for these pictures. In Spotify you see photos of real records.*
+*The lyrics view, with a record, song and lyrics made up for this picture. Both pictures were taken in the project's test page.*
 
 It runs on [Spicetify](https://spicetify.app), a free tool that adds extensions to Spotify. It was last used with **Spotify 1.3.14** and **Spicetify 2.46.7** on Windows. Other versions may work but haven't been tried.
 
