@@ -130,6 +130,7 @@ function rvCreateTonearm({ onDrop, onDrag, onTap, getLabel }) {
   let drag = null; // { wanted, hand, moved, x, y, back, skip }
 
   const draw = () => {
+    root.classList.toggle("rv-out", angle < RV_GEO.restAngle - 0.5); // pushed past its rest, or on its way back
     grip.style.transform = `rotate(${angle.toFixed(3)}deg)`;
     metal.style.transform = `rotate(${angle.toFixed(3)}deg) scale(${(1 + lift * 0.008).toFixed(4)})`;
     // The shadow touches the needle on the groove and drifts away from it with
@@ -544,6 +545,9 @@ const RV_HAND_GAIN = 1.6; // the record turns this much more than the mouse
 const RV_TURN_SECONDS = 15; // of the song, per turn of the mouse
 const RV_ARM_SPIN = 100; // degrees the record turns per degree of the arm
 const RV_ARM_REACH = 0.045;
+/* At rest its shadow and its finger lift go further out than the metal. The record's layer is wide enough for them wherever there is
+ * room, as whatever is past its side is cut off in a straight line. */
+const RV_ARM_SPILL = 0.14;
 
 /* Where the Discogs line goes: clear of the record and of everything Spotify shows. In full screen that is a corner of the
  * screen, in the panel the right end of the first free row below the record. Viewport pixels, or null. */
@@ -629,7 +633,7 @@ function rvFreeBox(img, root, host, both, arm, inPanel, mid) {
       for (const top of [cy - height / 2 - move, cy - height / 2 + move]) {
         const box = { left, top, right: left + width, bottom: top + height, width, height };
         if (top < area.top + gap || box.bottom > area.bottom - gap) continue;
-        if (!others.some((r) => hits(box, r, Math.min(gap, 8)))) return { ...box, side: Math.min(24, left - area.left, area.right - box.right), area, others };
+        if (!others.some((r) => hits(box, r, Math.min(gap, 8)))) return { ...box, side: Math.min(Math.max(24, height * (RV_ARM_SPILL - reach)), left - area.left, area.right - box.right), area, others };
       }
     }
   }
@@ -770,7 +774,7 @@ img[data-rv-cover] { opacity: 0 !important; }
   pointer-events: auto; opacity: 0; transition: opacity .15s; }
 [data-rv-host]:hover .rv-overlay:not(.rv-idle) .rv-more, .rv-overlay.rv-near:not(.rv-idle) .rv-more, .rv-more:focus-visible, .rv-more[aria-expanded="true"] { opacity: 1; }
 .rv-more:hover { background: rgb(0 0 0 / .8); }
-.rv-full:has(> .rv-held) { overflow: visible; } /* the arm can be pushed further out than the record's layer */
+.rv-full:has(> .rv-held, > .rv-out) { overflow: visible; } /* the arm can be pushed further out than the record's layer */
 .rv-full { --rv-edge: -200px; }
 .rv-more { translate: var(--rv-btn-x, 0) var(--rv-btn-y, 0); } /* back on screen when the record is partly off it */
 .rv-bars { top: 40px; }
@@ -1236,7 +1240,7 @@ function createSpinylUI(engine) {
     const size = edge ? Math.min(innerHeight * 0.885, innerWidth * 0.5) : Math.min(innerHeight * 0.725, innerWidth * 0.41);
     const x = edge ? innerWidth * 0.33 - size : innerWidth * 0.27 - size / 2;
     const y = (innerHeight - size) / 2;
-    return { left: x, top: y, right: x + size, bottom: y + size, width: size, height: size, side: size * RV_ARM_REACH };
+    return { left: x, top: y, right: x + size, bottom: y + size, width: size, height: size, side: size * RV_ARM_SPILL };
   }
 
   const OURS = ".rv-bg, .rv-credit, .rv-title, .rv-lyrics, .rv-overlay, .rv-menu, script, style, link";
