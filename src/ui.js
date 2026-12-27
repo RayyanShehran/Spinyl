@@ -13,6 +13,7 @@
  *   fit(width)        the record is now this wide on the page
  *   settings          { get(key), set(key, text) }
  *   getState() -> { source: "discogs" | "archive" | "made" | "own" | "none", discogsUrl, note,
+ *                   onDisc: the same for the record on the screen, which is still the last song's while the next is looked for,
  *                   canTryAnother, crackle, hasToken }
  *   onShown()         the record came on screen
  *   getLyrics(uri) -> { synced, lines: [{ at, text }], by }, no lines if there are none, or null if they can't be loaded,
@@ -880,6 +881,7 @@ img[data-rv-cover] { opacity: 0 !important; }
 function createSpinylUI(engine) {
   const TINT_KEY = "tint";
   const store = engine.settings;
+  const hasRecord = () => engine.getState().onDisc !== "none";
   let tintOn = store.get(TINT_KEY) !== "off";
   const ARM_LOOKS = ["silver", "graphite", "off"];
   let armLook = ARM_LOOKS.includes(store.get("arm")) ? store.get("arm") : "silver";
@@ -1303,6 +1305,12 @@ function createSpinylUI(engine) {
   const forgetPeek = () => {
     if (peeking && !holding && !RV_SURFACES[0].find()) peeking = false;
   };
+  function nameSong() {
+    const item = Spicetify.Player.data?.item || Spicetify.Player.data?.track;
+    const [name, album] = [item?.metadata?.title || item?.name || "", item?.metadata?.album_title || item?.album?.name || ""];
+    if (title.firstChild.textContent !== name) title.firstChild.textContent = name;
+    if (title.lastChild.textContent !== album) title.lastChild.textContent = album;
+  }
   function applyClean() {
     const full = mounted?.surface === "fullscreen";
     if (!full) forgetPeek();
@@ -1327,10 +1335,7 @@ function createSpinylUI(engine) {
       }
       hushBars();
       if (title.parentElement !== root) root.append(title);
-      const item = Spicetify.Player.data?.item || Spicetify.Player.data?.track;
-      const [name, album] = [item?.metadata?.title || item?.name || "", item?.metadata?.album_title || item?.album?.name || ""];
-      if (title.firstChild.textContent !== name) title.firstChild.textContent = name;
-      if (title.lastChild.textContent !== album) title.lastChild.textContent = album;
+      nameSong();
       // Beside the record, or below it where there is more room
       const c = mounted.img.getBoundingClientRect();
       title.style.maxWidth = `${Math.max(c.left - 32 - c.width * 0.18, 180)}px`;
@@ -1465,7 +1470,7 @@ function createSpinylUI(engine) {
     const a = img.getBoundingClientRect();
     const b = host.getBoundingClientRect();
     if (!a.width) return;
-    const shown = engine.getState().source !== "none";
+    const shown = hasRecord();
     // While Spotify slides or grows the cover into place there is no telling how much room it will have. The record then keeps
     // the place on the cover that it had before.
     const beside = words.shown;
@@ -1515,7 +1520,8 @@ function createSpinylUI(engine) {
     if ((shown || beside) && !moving && mounted.surface === "fullscreen") flatten();
     if (shown) engine.fit(box.height * k);
     const art = img.currentSrc || img.src;
-    if (sleeve.src !== art) sleeve.src = art;
+    const track = rvCurrentTrack();
+    if (sleeve.src !== art && (!rvArtId(art) || !track?.artIds.size || track.artIds.has(rvArtId(art)))) sleeve.src = art; // not the last song's
     record.setAttribute("aria-label", beside ? "The record" : both ? "Show only the record" : "Show the record with its album cover");
   }
   // In the panel the line scrolls with the record. In full screen it is on the screen itself, as the record's layer ends beside it.
@@ -1611,11 +1617,12 @@ function createSpinylUI(engine) {
     mounted = { ...found, host, frames, madeRelative };
     if (madeRelative) host.style.position = "relative";
     host.setAttribute("data-rv-host", "");
-    dress(engine.getState().source !== "none" || words.shown);
+    dress(hasRecord() || words.shown);
     host.append(overlay);
     moving = true;
     applyClean();
-    place();
+    place(!!glideFrom, glideFrom);
+    glideFrom = null;
     settle();
     resizes.observe(img);
     resizes.observe(root);
@@ -1630,7 +1637,7 @@ function createSpinylUI(engine) {
     if (mounted && !holding && overlay.isConnected && mounted.img.isConnected && mounted.img.offsetWidth) lastBox = overlay.getBoundingClientRect();
   };
   function holdStill(ms, atLeast = 0) {
-    if (!mounted || (engine.getState().source === "none" && !words.shown) || !isOpen()) return;
+    if (!mounted || (!hasRecord() && !words.shown) || !isOpen()) return;
     const now = performance.now();
     if (holding) {
       holding.until = Math.max(holding.until, now + ms);
@@ -1639,7 +1646,7 @@ function createSpinylUI(engine) {
     }
     noteBox();
     if (!lastBox?.width) return;
-    holding = { until: now + ms, from: now + atLeast, veiled: new Set(), still: 0, img: null, at: "" };
+    holding = { until: now + ms, from: now + atLeast, veiled: new Set(), still: 0, img: null, at: "", words: words.shown };
     mounted.root.append(overlay);
     const b = overlay.getBoundingClientRect();
     overlay.style.left = `${parseFloat(overlay.style.left) + lastBox.left - b.left}px`;
@@ -1662,6 +1669,7 @@ function createSpinylUI(engine) {
     }
     return false;
   }
+  let glideFrom = null; // where the record was, if the lyrics came or went while it was held
   const veil = (img) => {
     if (!holding.veiled.has(img)) holding.veiled.add(img), img.setAttribute("data-rv-cover", "");
   };
@@ -1693,6 +1701,7 @@ function createSpinylUI(engine) {
       h.still = h.img === found.img && h.at === at && opacity > 0.99 ? h.still + 1 : 0;
       Object.assign(h, { img: found.img, at });
       if (h.still >= 3 && now > h.from) {
+        if (h.words !== words.shown) glideFrom = overlay.getBoundingClientRect();
         unmount(found);
         return sync();
       }
@@ -1758,7 +1767,7 @@ function createSpinylUI(engine) {
   const watcher = new MutationObserver((list) => {
     if (list.some((m) => !overlay.contains(m.target) && !menu?.contains(m.target) && !backdrop.contains(m.target) && !title.contains(m.target) && !setup?.contains(m.target)) && (holding || concerns(list))) {
       const found = holding && coverNow().meant;
-      if (found && (engine.getState().source !== "none" || words.shown)) veil(found.img); // at once, so the cover never shows
+      if (found && (hasRecord() || words.shown)) veil(found.img); // at once, so the cover never shows
       queueSync();
     }
   });
@@ -1825,13 +1834,14 @@ function createSpinylUI(engine) {
   }
 
   async function applyTint() {
-    if (!mounted || holding) return;
+    if (!mounted || (holding && !undoTint)) return;
     if (!tintOn || engine.leavesOut("motion") || engine.leavesOut("back")) return showTint(false);
     // The last colors stay until the new ones are ready
-    if (backdrop.lastElementChild) showTint(true);
+    if (backdrop.lastElementChild && !holding) showTint(true);
     // The same artwork has another address in each view, and the one in full screen can't always be read. So go by the artwork itself.
     const track = rvCurrentTrack();
-    const own = mounted.img.currentSrc || mounted.img.src;
+    const own = holding ? track?.urls[0] : mounted.img.currentSrc || mounted.img.src;
+    if (holding && !rvArtId(own)) return;
     const url = rvArtId(own) || own;
     const { source } = engine.getState();
     const key = url + (needsRecord ? ` ${source === "none" ? "" : engine.element.dataset.photo}` : "");
@@ -2246,22 +2256,40 @@ function createSpinylUI(engine) {
     else ({ progress, playing } = believe({ progress, playing }, duration));
     tonearm.update(progress, playing, !!scrub?.on);
   }
+  /* Spotify brings its new cover in late. The name, the copy of the cover and the background don't wait for that, but change with
+   * the record. If that takes longer, they change without it. */
+  let songTimer = 0;
+  function showSong() {
+    clearTimeout(songTimer);
+    if (!holding) return; // then they go by Spotify's cover
+    if (bare) nameSong();
+    const art = rvCurrentTrack()?.urls[0];
+    if (art && rvArtId(art) && rvArtId(art) !== rvArtId(sleeve.src)) sleeve.src = art;
+    applyTint();
+  }
+  function awaitSong() {
+    const art = rvCurrentTrack()?.urls[0];
+    if (art && rvArtId(art) !== rvArtId(sleeve.src)) new Image().src = art; // so that it is there at once
+    clearTimeout(songTimer);
+    songTimer = setTimeout(() => guarded(showSong), 300);
+  }
   /* Call after the engine shows a different photo. */
   function refresh() {
-    const { source, discogsUrl } = engine.getState();
-    const discogs = source === "discogs";
-    overlay.classList.toggle("rv-empty", source === "none");
-    dress(source !== "none" || words.shown);
+    showSong();
+    const { onDisc, discogsUrl } = engine.getState();
+    const discogs = onDisc === "discogs";
+    overlay.classList.toggle("rv-empty", onDisc === "none");
+    dress(onDisc !== "none" || words.shown);
     credit.hidden = !discogs;
     credit.style.display = discogs ? "" : "none";
     credit.href = discogsUrl || "https://www.discogs.com/";
     place();
     applyClean();
-    applyTint();
+    if (!holding) applyTint();
     showSetup();
   }
 
-  Spicetify.Player.addEventListener("songchange", () => { if (scrub?.on) endScrub(false); held = null; changedAt = performance.now(); tick(); if (words.shown) readLyrics(); holdStill(1500, 300); queueSync(); });
+  Spicetify.Player.addEventListener("songchange", () => { if (scrub?.on) endScrub(false); held = null; changedAt = performance.now(); tick(); if (words.shown) readLyrics(); holdStill(1500, 300); awaitSong(); queueSync(); });
   Spicetify.Player.addEventListener("onplaypause", tick);
   Spicetify.Player.addEventListener("onprogress", tick);
   const watch = () => watcher.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["src", "aria-hidden", "inert"] });
