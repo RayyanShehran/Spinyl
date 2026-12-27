@@ -47,7 +47,7 @@
   const save = (k, v) => store("readwrite", s => s.put(v, k));
   const drop = k => store("readwrite", s => s.delete(k));
   // Photos found by earlier versions, which let some wrong pictures through
-  store("readonly", s => s.getAllKeys()).then(keys => keys?.filter(k => /^(dg|ca|pick)\d*:/.test(k) && !/^(dg15|ca15|pick10):/.test(k)).forEach(drop));
+  store("readonly", s => s.getAllKeys()).then(keys => keys?.filter(k => /^(dg|ca|pick)\d*:/.test(k) && !/^(dg16|ca16|pick10):/.test(k)).forEach(drop));
 
   // Gives back the memory of drawing areas, pixels and photos right away. Waiting for Chromium to do so adds up to hundreds of megabytes.
   function giveBack(...things) { for (const t of things) if (t.buffer) t.buffer.transfer?.(0); else if (t.close) t.close(); else if ("src" in t) t.src = ""; else t.width = t.height = 0; }
@@ -361,9 +361,11 @@
     const b = y.getImageData(0, 0, size, size).data; let detail = 0, burnt = 0; n = 0;
     for (let k = 0; k < o.length; k += 28) if (b[k + 3] === 255) { n++; detail += Math.abs(o[k + 1] - b[k + 1]); if (Math.min(o[k], o[k + 1], o[k + 2]) > 248) burnt++; }
     const clear = 0.3 * Math.min(1, detail / n / 8) - Math.min(0.5, burnt / n);
+    // The label in rings, to tell the two sides of a record apart
+    const rings = []; for (const r of [0.1, 0.16, 0.22, 0.28]) for (let a = 0; a < 72; a++) { const k = (Math.round(size / 2 * (1 + r * Math.sin(a * Math.PI / 36))) * size + Math.round(size / 2 * (1 + r * Math.cos(a * Math.PI / 36)))) * 4; rings.push(b[k], b[k + 1], b[k + 2]); }
     giveBack(fine, b, o, c);
     const out = finish(img, d, px, line);
-    return { image: await out.convertToBlob({ type: "image/webp", quality: 0.94 }), score: d.score, clear, px, dark: !picture && dull, label: !picture && bright > 0.4 * inside, face: picture && q, seen: Uint8ClampedArray.from(seen) };
+    return { image: await out.convertToBlob({ type: "image/webp", quality: 0.94 }), score: d.score, clear, px, dark: !picture && dull, label: !picture && bright > 0.4 * inside, face: picture && q, rings, mended: !!line, seen: Uint8ClampedArray.from(seen) };
   }
   // Photos wait in one line, those of the most wanted pressing first
   // The workers end after a short rest, and every so often in between. What they had in memory is freed only then for sure:
@@ -511,6 +513,17 @@
   const summary = log => Object.entries(log.tried).map(([k, n]) => `${n} ${k}`).join(", ");
   // The photos of a release are in order, the first side before the second. The second has to be clearly better.
   const FIRST_SIDE = 0.2;
+  // Whether two photos show the same side: the labels look alike once one of them is turned to fit
+  function sameSide(a, b) {
+    if (!a?.rings || !b?.rings) return false;
+    const even = l => { const m = [0, 1, 2].map(z => l.reduce((t, v, i) => i % 3 === z ? t + v : t, 0) * 3 / l.length); l = l.map((v, i) => v - m[i % 3]); const n = Math.hypot(...l) + 1e-6; return l.map(v => v / n); };
+    const p = even(a.rings), q = even(b.rings);
+    for (let turn = 0; turn < 72; turn++) { let sum = 0; for (let i = 0; i < p.length; i++) { const ring = i / 216 | 0; sum += p[i] * q[ring * 216 + (i - ring * 216 + turn * 3) % 216]; } if (sum > SAME) return true; }
+    return false;
+  }
+  const SAME = 0.6;
+  // The photos of a release usually start with side A. So if that one is about as good as the other side, it is the one to show.
+  const front = (o, others) => o.archive || o.made ? null : others.filter(c => c.from[0] === o.from[0] && c.from[1] < o.from[1] && kind(c) === 0 && !c.mended && (o.off === undefined || !!c.off <= !!o.off) && c.px >= SHARP && c.px >= 0.8 * o.px && !sameSide(c, o)).sort((a, b) => a.from[1] - b.from[1])[0];
   const lost = new Set(), unsure = new Set(); // releases with a photo that didn't load, and their albums
   // The records among a release's photos. The previews are looked at first, so only one or two photos have to be loaded.
   async function photosOf(id, rank, wanted, only, log = newLog()) {
@@ -532,24 +545,36 @@
       photos = photos.slice(0, 8); sure = photos.length;
       photos = [...photos, ...spare.sort((a, b) => square(a) - square(b) || a.n - b.n).slice(0, 10)]; }
     step("previews checked");
+    let need = wanted, pending = null;
+    const judge = async (m, found) => { judged.add(m.n); try {
+      let file, no = false; try { file = await download(m.uri); } catch { count("not loaded"); lost.add(rel.id); return; } step("photo loaded"); const o = await inspect(file, rank, () => need(), picture, m.near, false, why => { no = true; count(why.split(" (")[0]); seen.photos.push(`${m.n + 1} ${why}`); log.keep?.(file, `${m.n + 1} ${why.replace(/[a-z]+ (?=\d)/g, m => m[0])}`, 1); }); if (!o) { if (!no) judged.delete(m.n); return; }
+      // Vinyl in color can't be told from its label
+      if (o.drawn && colored) { count("only the label"); seen.photos.push(`${m.n + 1} only the label`); return; } step("record found"); seen.photos.push(`${m.n + 1} ${o.drawn ? "LABEL ON BLACK" : o.dark ? "BLACK" : "OK"} ${o.px}px`); log.keep?.(file, `${id} ${m.n + 1} ${o.px}px`, 2);
+      if (log.cover) suits(o, log.cover); if (o.wrong) seen.photos.push(`${m.n + 1} picture doesn't match the cover`);
+      got.push({ url: await asText(o.image), at: asked, score: o.score + o.clear, px: o.px, dark: o.dark, label: o.label, drawn: o.drawn, off: o.off, wrong: o.wrong, rings: o.rings, mended: o.mended, rank, link: rel.uri, from: [id, m.n], name: (rel.formats || []).map(f => f.text).find(Boolean) || (picture === true ? "Picture disc" : "") });
+      found?.(o);
+    } catch (e) { count(`failed: ${String(e?.message || e).slice(0, 60)}`); } };
     for (let i = 0; i < photos.length && wanted() && !(got.some(o => !o.drawn) && i >= sure && only === undefined); i += 2) {
       let enough; const good = new Promise(r => enough = r);
-      await Promise.race([good, Promise.all(photos.slice(i, i + 2).map(async m => { judged.add(m.n); try {
-        let file; try { file = await download(m.uri); } catch { count("not loaded"); lost.add(rel.id); return; } step("photo loaded"); const o = await inspect(file, rank, wanted, picture, m.near, false, why => { count(why.split(" (")[0]); seen.photos.push(`${m.n + 1} ${why}`); log.keep?.(file, `${m.n + 1} ${why.replace(/[a-z]+ (?=\d)/g, m => m[0])}`, 1); }); if (!o) return;
-        // Vinyl in color can't be told from its label
-        if (o.drawn && colored) { count("only the label"); seen.photos.push(`${m.n + 1} only the label`); return; } step("record found"); seen.photos.push(`${m.n + 1} ${o.drawn ? "LABEL ON BLACK" : o.dark ? "BLACK" : "OK"} ${o.px}px`); log.keep?.(file, `${id} ${m.n + 1} ${o.px}px`, 2);
-        if (log.cover) suits(o, log.cover); if (o.wrong) seen.photos.push(`${m.n + 1} picture doesn't match the cover`);
-        got.push({ url: await asText(o.image), at: asked, score: o.score + o.clear, px: o.px, dark: o.dark, label: o.label, drawn: o.drawn, off: o.off, wrong: o.wrong, rank, link: rel.uri, from: [id, m.n], name: (rel.formats || []).map(f => f.text).find(Boolean) || (picture === true ? "Picture disc" : "") });
-        if (fine(o)) m === photos[i] ? enough() : setTimeout(enough, 2500); // not whichever loads first, or the choice would change from day to day
-      } catch (e) { count(`failed: ${String(e?.message || e).slice(0, 60)}`); } }))]);
+      pending = Promise.all(photos.slice(i, i + 2).map(m => judge(m, o => { if (fine(o)) m === photos[i] ? enough() : setTimeout(enough, 2500); }))); // not whichever loads first, or the choice would change from day to day
+      await Promise.race([good, pending]);
       const lead = got.find(o => o.from[1] === photos[i].n && fine(o)); if (lead) lead.score += 2;
       if (got.some(fine)) break;
     }
     // Every photo gets a reason: the rest was left out because of the preview, or wasn't needed any more
     if (only === undefined) { const left = spare.filter(m => !judged.has(m.n)).length, rest = seen.all - judged.size - left; if (left) count("no record in the small preview", left); if (rest) count("not needed", rest);
       if (left || rest) seen.photos.push(`${left} no record in the preview, ${rest} not needed`); }
+    // The other side, once there is time for it. Returns the records that were added. One photo of each side is enough.
+    got.turnOver = async alive => {
+      const before = new Set(got), one = got.filter(fine).sort((a, b) => b.score - a.score)[0]; if (only !== undefined || !one) return [];
+      need = alive; await pending; const other = () => got.some(o => o !== one && fine(o) && !sameSide(o, one));
+      for (const m of photos.filter(m => !judged.has(m.n)).slice(0, OTHER_SIDE)) { if (!alive() || other()) break; await judge(m); if (judged.has(m.n)) { const why = spare.includes(m) ? "no record in the small preview" : "not needed"; if (log.tried[why]) log.tried[why]--; } }
+      const keep = [one]; for (const o of got.filter(o => o !== one && !o.drawn).sort((a, b) => fine(b) - fine(a) || b.score - a.score)) if (!keep.some(k => sameSide(k, o))) keep.push(o);
+      got.splice(0, got.length, ...keep.slice(0, 2)); return got.filter(o => !before.has(o));
+    };
     return got;
   }
+  const OTHER_SIDE = 3; // so many more photos are loaded to find it
   // "After Hours (Remixes)" is not "After Hours"
   const OTHERS = /\b(remix(es|ed)?|instrumentals?|live|karaoke|tribute|demos?|acoustic|unplugged|sessions?)\b/g;
   const EDITION = /^(\d+(st|nd|rd|th)?\b|anniversary|deluxe|expanded|legacy|special|limited|super|collector|remaster|edition|version|it s|oknotok|mnesia)/;
@@ -592,19 +617,23 @@
     };
     let hurry = 0; // once a good one is known, more popular ones get a moment to catch up
     const settleSoon = o => { if (!first && !hurry && kind(o) === 0 && !o.off && o.px >= SHARP) hurry = setTimeout(() => { if (!first && alive()) { first = results.flat().filter(Boolean).sort(order)[0]; onFirst([first]); } }, 1000); };
+    const about = (photos, i) => { for (const o of photos) { o.flair = isColored(hits[i]) ? flair(textOf(hits[i])) : -1; o.far = taste(textOf(hits[i]), cover) % 10; } };
     const check = async i => {
       const special = isColored(hits[i]) ? flair(textOf(hits[i])) : -1, larger = () => first && size(first) < 3 && special >= first.flair;
       // Other pressings in color to switch to in the menu. The one that is shown stays.
       const few = () => i < colored.length && results.filter(r => r?.some(o => kind(o) === 0 && o.px >= SHARP)).length < CHOICES;
       if (first && !larger() && !few()) return;
       if (i >= colored.length + 4 && results.some(r => r?.some(o => !o.drawn))) { results[i] = []; if (!first && (first = best()) && alive()) onFirst([first]); return; } // the rest is only for albums without any
-      const photos = await photosOf(hits[i].id, i, () => alive() && (!first || i <= first.rank || larger() || few()), undefined, song.log); for (const o of photos) { o.flair = special; o.far = taste(textOf(hits[i]), cover) % 10; } results[i] = photos.sort(order); song.more?.(photos);
+      const photos = await photosOf(hits[i].id, i, () => alive() && (!first || i <= first.rank || larger() || few()), undefined, song.log); about(photos, i); results[i] = photos.sort(order); song.more?.(photos);
       if (!first && (first = best()) && alive()) onFirst([first]);
       if (photos[0]) settleSoon(photos[0]);
     };
     // Four releases at a time. Once a record is found, only those that may have a larger photo of one as special, and a few to choose from
     await Promise.all([1, 2, 3, 4].map(async () => { while (alive() && next < hits.length) await check(next++); }));
     clearTimeout(hurry);
+    // Then the other side of those, one after the other, as the record is on screen by now
+    for (const i of results.keys()) { if (!alive()) break; const photos = results[i]; if (!photos?.turnOver) continue;
+      const added = await photos.turnOver(alive); about(photos, i); if (photos.length) photos.sort(order); if (added.length) song.more?.(added); }
     if (!alive()) return null;
     hits.some(r => lost.has(r.id)) ? unsure.add(song.id) : unsure.delete(song.id);
     return first ? [first, ...results.flat().filter(o => o && o !== first).sort(order)].slice(0, MOST) : [];
@@ -657,7 +686,10 @@
     // It is shown at once. The other records are looked for after that, for "Try another photo".
     const withOthers = async again => { onFirst(again); const others = await searchBoth(song, alive, () => {}).catch(() => []);
       for (const o of again) o.name ||= others?.find(c => c.from[0] === pick[0] && c.from[1] === pick[1])?.name;
-      return others && [...again, ...others.filter(o => o.from[0] !== pick[0] || o.from[1] !== pick[1])].slice(0, MOST); };
+      if (!others) return others; const rest = others.filter(o => o.from[0] !== pick[0] || o.from[1] !== pick[1]);
+      // One that was picked by hand stays, whichever side it is
+      const a = !Array.isArray(mine) && front(again[0], rest); if (a) save("pick10:" + song.id, a.from);
+      return [...(a ? [a] : []), ...again, ...rest.filter(o => o !== a)].slice(0, MOST); };
     if (pick?.[0] === "archive") { try { const o = await inspect(await download(pick[1]), 0, alive, pick[2]); if (o) return withOthers([await archived(o, 0, ...pick.slice(1))]); } catch {} }
     else if (pick && ls.get("token")) {
       const again = await photosOf(pick[0], 0, alive, pick[1], song.log).catch(() => []);
@@ -683,14 +715,14 @@
     if (!first && error) throw error;
     if (!alive()) return null;
     await archive;
-    const rest = [...own, ...extra].filter(o => o !== first).sort(order), top = first && larger(first, rest);
-    return first ? [...(top ? [top] : []), first, ...rest.filter(o => o !== top)].slice(0, MOST) : [];
+    const rest = [...own, ...extra].filter(o => o !== first).sort(order), best = first && larger(first, rest) || first, top = first && front(best, rest) || best;
+    return first ? [...new Set([top, first, ...rest])].slice(0, MOST) : [];
   }
   // One search per album, shared by the song that plays and the look ahead
   const searches = new Map();
   // Nothing was found, but not everything answered: that is no reason to remember that there is no photo
   const doubtful = s => unanswered.has(s.id) || unsure.has(s.id);
-  const keptAs = id => (ls.get("token") ? "dg15:" : "ca15:") + id;
+  const keptAs = id => (ls.get("token") ? "dg16:" : "ca16:") + id;
   function lookUp(s) {
     let q = searches.get(s.id); if (q) return q;
     s.log = newLog(); q = { stop: false, log: s.log, got: [], tell: null }; s.more = list => { q.got.push(...list); q.tell?.(); }; searches.set(s.id, q);
@@ -749,7 +781,7 @@
   }
   // Deletes Discogs photos that are too old, also those of albums that aren't played any more
   async function tidyUp() {
-    for (const k of await store("readonly", s => s.getAllKeys()) || []) if (/^dg15:/.test(k)) {
+    for (const k of await store("readonly", s => s.getAllKeys()) || []) if (/^dg16:/.test(k)) {
       const n = await noted(k); if (!n?.first || Date.now() - n.first < SIX_HOURS) continue;
       const v = await load(k); for (const o of v.list) if (!o.archive) { o.at ||= v.at; if (age(o) >= SIX_HOURS) delete o.url; } await saveKept(k, v);
     }
@@ -1074,7 +1106,7 @@
     showReal: () => { const n = choices.findIndex(o => !o.made); if (n >= 0) { const before = pick; pick = n; choose(before); } },
     showDesign: async () => { await save("mine2:" + song.id, "design"); update(true); },
     // The real records that were found so far. Made-up designs have their own picker.
-    getRecords: () => (fill(), { records: choices.filter(o => !o.made && !o.own && o.url).map(o => ({ key: o.from + "", url: o.url, name: o.name || (o.dark ? "Black" : "Other pressing") })), now: choices[pick]?.from ? choices[pick].from + "" : "", searching: filling > 0 || (!!song && searches.has(song.id)) }),
+    getRecords: () => (fill(), { records: choices.filter(o => !o.made && !o.own && o.url).map(o => ({ key: o.from + "", url: o.url, name: (o.name || (o.dark ? "Black" : "Other pressing")) + (choices.some(c => !c.made && !c.archive && c.from && c.from[0] === o.from[0] && c.from[1] < o.from[1]) && !o.archive ? ", other side" : "") })), now: choices[pick]?.from ? choices[pick].from + "" : "", searching: filling > 0 || (!!song && searches.has(song.id)) }),
     showRecord: key => { const n = choices.findIndex(o => o.from && o.from + "" === key); if (n >= 0 && n !== pick) { const before = pick; pick = n; choose(before); } },
     getDesigns: () => designed && choices[pick]?.made ? { now: choices[pick].made, styles: STYLES, colors: designed.colors, small: designed.small } : null,
     setDesign: made => { if (wear(made)) choose(); },
