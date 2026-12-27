@@ -1,10 +1,12 @@
 # Spinyl
 
-Real Vinyl (working name) is an add-on for the Spotify desktop app on Windows. It replaces the album cover with a photo of the album's actual vinyl record, spinning with the music. The rest of Spotify stays as it is.
+Spinyl is an add-on for the Spotify desktop app on Windows. It replaces the album cover with a photo of the album's actual vinyl record, spinning with the music. The rest of Spotify stays as it is.
 
-![A red record with a metal tonearm in Spotify's full screen, on a background in the album's colors](docs/full-screen.jpg)
+![Full screen: a marbled blue and orange record with a metal tonearm, the song and album name below it, on a background in the album's colors](docs/full-screen.jpg)
 
-*Shown in the project's test page with a drawn record. In Spotify you see photos of real records.*
+![Lyrics: the record on the left, and the song's lyrics beside it with the current line in white](docs/lyrics.jpg)
+
+*Shown in the project's test page, with a record, album and lyrics made up for these pictures. In Spotify you see photos of real records.*
 
 It runs on [Spicetify](https://spicetify.app), a free tool that adds extensions to Spotify. It was last used with **Spotify 1.3.14** and **Spicetify 2.46.7** on Windows. Other versions may work but haven't been tried.
 
@@ -20,9 +22,9 @@ Skip this if you already have it.
 iwr -useb https://raw.githubusercontent.com/spicetify/cli/main/install.ps1 | iex
 ```
 
-It asks whether you also want Spicetify Marketplace. Real Vinyl doesn't need it, so you can answer No. Then close PowerShell and open it again.
+It asks whether you also want Spicetify Marketplace. Spinyl doesn't need it, so you can answer No. Then close PowerShell and open it again.
 
-### 2. Download Real Vinyl
+### 2. Download Spinyl
 
 With [Git](https://git-scm.com/download/win):
 
@@ -31,14 +33,14 @@ git clone https://github.com/RayyanShehran/Spinyl.git
 cd Spinyl
 ```
 
-Without Git: choose **Code > Download ZIP** at the top of this page, unzip it, and `cd` to the folder that has `real-vinyl.js` in it.
+Without Git: choose **Code > Download ZIP** at the top of this page, unzip it, and `cd` to the folder that has `spinyl.js` in it.
 
 ### 3. Add it to Spotify
 
 ```powershell
 mkdir -Force "$env:APPDATA\spicetify\Extensions" | Out-Null
-copy real-vinyl.js "$env:APPDATA\spicetify\Extensions\"
-spicetify config extensions real-vinyl.js
+copy spinyl.js "$env:APPDATA\spicetify\Extensions\"
+spicetify config extensions spinyl.js
 spicetify config inject_css 0 inject_theme_js 0 replace_colors 0 overwrite_assets 0
 spicetify backup apply
 ```
@@ -83,7 +85,8 @@ Hover over the record and open the **…** menu, or press **Alt+V** anywhere in 
 | Album color background | Colors the background from the album cover |
 | Lyrics layout | How full screen shows the lyrics: **Whole vinyl** beside them, or a **Big vinyl** partly off the screen with larger lyrics |
 | Discogs token | Adds or changes your token |
-| Show the real black record | Appears when a makeshift record is shown although a real one was found. **Show a made-up record** goes back. Your choice is remembered for this album |
+| Show a made-up record | Shows a makeshift record in place of the real one. It's there for every album with a photo of a real record, whatever its color. Your choice is remembered for this album |
+| Show the real record | Goes back to the real one. It appears whenever a makeshift record is shown although a real one was found, and is called **Show the real black record** if that one is black |
 | Check my albums | Looks up 30 of your albums in the background, which takes several minutes. Afterwards **Copy album check** copies what was found and why photos were refused, and **Copy its photos** copies a picture of the photos of albums without a colored record. Needs a Discogs token, which isn't in either |
 | Copy problem report | Copies details that help to find out what went wrong. Your token isn't in it |
 
@@ -103,19 +106,32 @@ If you used Git, run this in the `Spinyl` folder:
 
 ```powershell
 git pull
-copy real-vinyl.js "$env:APPDATA\spicetify\Extensions\"
+copy spinyl.js "$env:APPDATA\spicetify\Extensions\"
 spicetify apply
 ```
 
 If you downloaded the ZIP, download it again and run the last two lines.
 
+### If yours is still called Real Vinyl
+
+Spinyl was called Real Vinyl at first. Run this once in place of the lines above. It adds Spinyl, and takes out the old name and its file. Your token, settings, own photos and saved records stay.
+
+```powershell
+git pull
+copy spinyl.js "$env:APPDATA\spicetify\Extensions\"
+spicetify config extensions spinyl.js
+spicetify config extensions real-vinyl.js-
+del "$env:APPDATA\spicetify\Extensions\real-vinyl.js"
+spicetify apply
+```
+
 ## Turn it off or remove it
 
 - **Turn it off for now:** press Alt+V and switch off **Show the vinyl**.
-- **Remove only Real Vinyl** (the minus at the end removes it from the list):
+- **Remove only Spinyl** (the minus at the end removes it from the list):
 
   ```powershell
-  spicetify config extensions real-vinyl.js-
+  spicetify config extensions spinyl.js-
   spicetify apply
   ```
 
@@ -132,7 +148,7 @@ If you downloaded the ZIP, download it again and run the last two lines.
 | A song shows a short looping video | That is Spotify's Canvas, and there is no cover to replace. Turn Canvas off in Spotify's settings |
 | The photo is soft | Discogs only offers photos up to 600 pixels. **Find a photo** lets you use a larger one |
 | It shows a wrong or ugly record | Use **Try another photo**, or your own |
-| The library jumps while scrolling | Spicetify 2.46.7 causes this on Spotify 1.3.14. Real Vinyl fixes it while it is installed, also when it's switched off in the menu |
+| The library jumps while scrolling | Spicetify 2.46.7 causes this on Spotify 1.3.14. Spinyl fixes it while it is installed, also when it's switched off in the menu |
 
 For anything else, choose **Copy problem report** in the menu and add it to a [new issue](https://github.com/RayyanShehran/Spinyl/issues).
 
@@ -144,13 +160,13 @@ For anything else, choose **Copy problem report** in the menu and add it to a [n
 - Without internet, an album whose Discogs photo has run out shows a made-up record until you're back online.
 - Other photos come from the [Cover Art Archive](https://coverartarchive.org), found through [MusicBrainz](https://musicbrainz.org).
 - If a server refuses a direct download, the address of the photo goes through Spicetify's proxy. Your token never does.
-- Real Vinyl isn't affiliated with, sponsored or endorsed by Spotify, Discogs or Spicetify. This application uses Discogs' API but is not affiliated with, sponsored or endorsed by Discogs. 'Discogs' is a trademark of Zink Media, LLC.
+- Spinyl isn't affiliated with, sponsored or endorsed by Spotify, Discogs or Spicetify. This application uses Discogs' API but is not affiliated with, sponsored or endorsed by Discogs. 'Discogs' is a trademark of Zink Media, LLC.
 
 ## Change the code
 
-`tools/memory-test.ps1` measures Spotify's memory while songs are skipped, with parts of Real Vinyl switched off one by one (Windows, about 15 minutes, restarts Spotify several times).
+`tools/memory-test.ps1` measures Spotify's memory while songs are skipped, with parts of Spinyl switched off one by one (Windows, about 15 minutes, restarts Spotify several times).
 
-`real-vinyl.js` is built, so edit the files in `src/` and run `npm run build` (needs Python and Node.js).
+`spinyl.js` is built, so edit the files in `src/` and run `npm run build` (needs Python and Node.js).
 
 - `src/main.js`: finding the record, cutting it out, spinning, crackle
 - `src/makeshift.js`: designing a record from the cover

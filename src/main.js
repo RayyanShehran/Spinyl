@@ -1,14 +1,16 @@
-// Real Vinyl for Spotify (Spicetify extension)
+// Spinyl for Spotify (Spicetify extension)
 // Puts the album's actual record, spinning with the music, where Spotify shows the cover.
 // Order: your own photo > disc photo from Discogs or the Cover Art Archive > a makeshift record drawn from the cover.
-(function realVinyl() {
+(function spinyl() {
   const S = window.Spicetify;
   if (!window.__realVinylTidy) { window.__realVinylTidy = true; tidyStyles(); }
-  if (!S || !S.Player || !S.Player.data || !S.Platform || !document.body) { setTimeout(realVinyl, 300); return; }
+  if (!S || !S.Player || !S.Player.data || !S.Platform || !document.body) { setTimeout(spinyl, 300); return; }
   if (window.__realVinyl) return;
 
   const VERSION = "@VERSION@";
   const LEFT_OUT = ""; // only tools/memory-test.ps1 fills this in: parts that stay off, to see what each one costs
+  // The add-on was called Real Vinyl at first. Its stored settings and records keep that name, so nothing is lost, and so does the
+  // mark on the page, so an old copy and a new one never run together.
   const KEY = "real-vinyl:", SIZE = 900, FULL = 1080, SIX_HOURS = 6 * 3600e3;
   const ls = { get: k => { try { return localStorage.getItem(KEY + k); } catch { return null; } },
                set: (k, v) => { try { localStorage.setItem(KEY + k, v); } catch {} } };
@@ -1077,8 +1079,8 @@
     checkAlbums, getCheck: () => check && { done: check.done, of: check.of, ready: check.ready }, getCheckText: () => check.lines.join("\n"), getCheckSheet: checkSheet,
     setToken: t => { ls.set("token", t); update(true); },
   };
-  ui = createRealVinylUI(engine); ui.engine = engine;
-  } catch (e) { tell("Real Vinyl couldn't start: " + e.message, true); throw e; }
+  ui = createSpinylUI(engine); ui.engine = engine;
+  } catch (e) { tell("Spinyl couldn't start: " + e.message, true); throw e; }
   if (crackOn) startCrackle();
   // Browsers keep sound suspended until the first click
   document.addEventListener("pointerdown", () => { if (ac?.state === "suspended") ac.resume(); }, true);

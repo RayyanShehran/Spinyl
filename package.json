@@ -1,5 +1,5 @@
 {
-  "name": "real-vinyl",
+  "name": "spinyl",
   "private": true,
   "scripts": {
     "build": "python src/build.py",

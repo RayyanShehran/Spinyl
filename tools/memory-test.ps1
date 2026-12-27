@@ -1,11 +1,11 @@
-# Compares Spotify's memory while songs are skipped: with all of Real Vinyl, then without some of its parts, then without it.
-# It restarts Spotify each time, skips songs by itself, and always puts Real Vinyl back at the end.
+# Compares Spotify's memory while songs are skipped: with all of Spinyl, then without some of its parts, then without it.
+# It restarts Spotify each time, skips songs by itself, and always puts Spinyl back at the end.
 #   -Only all,none   runs just these. The others are in $parts below.
 param([string[]]$Only = @("all", "noturn", "noback", "none"), [int]$Skips = 15, [int]$Every = 4, [int]$Settle = 60)
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot
-$out = Join-Path ([IO.Path]::GetTempPath()) "real-vinyl-memory.txt"
-Add-Type -Name Keys -Namespace RealVinyl -MemberDefinition @'
+$out = Join-Path ([IO.Path]::GetTempPath()) "spinyl-memory.txt"
+Add-Type -Name Keys -Namespace Spinyl -MemberDefinition @'
 [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, System.UIntPtr extra);
 [DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr window, uint message, System.IntPtr from, System.IntPtr command);
 '@
@@ -17,11 +17,11 @@ function Get-Song { $title = "$((Get-Window).MainWindowTitle)"; if ($title -matc
 # Straight to Spotify's window, so no other player reacts
 function Send-Command($command) {
   $window = Get-Window
-  if ($window) { [void][RealVinyl.Keys]::PostMessage($window.MainWindowHandle, 0x319, $window.MainWindowHandle, [IntPtr]($command * 65536)) }
+  if ($window) { [void][Spinyl.Keys]::PostMessage($window.MainWindowHandle, 0x319, $window.MainWindowHandle, [IntPtr]($command * 65536)) }
 }
 function Send-NextKey {
-  [RealVinyl.Keys]::keybd_event(0xB0, 0, 0, [UIntPtr]::Zero)
-  [RealVinyl.Keys]::keybd_event(0xB0, 0, 2, [UIntPtr]::Zero)
+  [Spinyl.Keys]::keybd_event(0xB0, 0, 0, [UIntPtr]::Zero)
+  [Spinyl.Keys]::keybd_event(0xB0, 0, 2, [UIntPtr]::Zero)
 }
 function Wait-For($seconds, $test) {
   for ($s = 0; $s -lt $seconds; $s++) { if (& $test) { return $true }; Start-Sleep 1 }
@@ -65,9 +65,9 @@ $parts = @{
   motion = "ahead photos motion" # the same, and no turning and no background
 }
 function Install-With($leftOut) {
-  $code = [IO.File]::ReadAllText((Join-Path $root "real-vinyl.js"))
+  $code = [IO.File]::ReadAllText((Join-Path $root "spinyl.js"))
   $code = $code.Replace('const LEFT_OUT = ""', "const LEFT_OUT = `"$leftOut`"")
-  [IO.File]::WriteAllText((Join-Path $env:APPDATA "spicetify/Extensions/real-vinyl.js"), $code)
+  [IO.File]::WriteAllText((Join-Path $env:APPDATA "spicetify/Extensions/spinyl.js"), $code)
 }
 function Invoke-Run($name) {
   spicetify apply | Out-Null
@@ -99,7 +99,7 @@ function Invoke-Run($name) {
 
 $byKey = $false
 $lines = @("MB        when            window  graphics   main  other     all")
-$version = (Select-String -Path (Join-Path $root "real-vinyl.js") -Pattern 'const VERSION = "(\w+)"').Matches[0].Groups[1].Value
+$version = (Select-String -Path (Join-Path $root "spinyl.js") -Pattern 'const VERSION = "(\w+)"').Matches[0].Groups[1].Value
 $Only = @($Only -split ",")
 Write-Host "This takes about $([math]::Ceiling($Only.Count * ($Settle + $Skips * $Every + 85) / 60)) minutes and restarts Spotify $($Only.Count) times. It beeps if it needs you to press play.`n"
 Write-Host $lines[0]
@@ -107,19 +107,19 @@ $gone = $false
 try {
   foreach ($name in $Only) {
     if ($name -eq "none") {
-      spicetify config extensions real-vinyl.js- | Out-Null
+      spicetify config extensions spinyl.js- | Out-Null
       $gone = $true
     } else { Install-With $parts[$name] }
     Invoke-Run $name
-    if ($gone) { spicetify config extensions real-vinyl.js | Out-Null; $gone = $false }
+    if ($gone) { spicetify config extensions spinyl.js | Out-Null; $gone = $false }
   }
 } finally {
   # All of it back, also after an error or Ctrl+C
   Install-With ""
-  if ($gone) { spicetify config extensions real-vinyl.js | Out-Null }
+  if ($gone) { spicetify config extensions spinyl.js | Out-Null }
   spicetify apply | Out-Null
-  $lines += "Real Vinyl $version, $Skips skips, one every $Every s"
+  $lines += "Spinyl $version, $Skips skips, one every $Every s"
   $lines | Set-Content $out
   $lines | Set-Clipboard
 }
-Write-Host "`nDone. The result is copied, so paste it with Ctrl+V. All of Real Vinyl is on again."
+Write-Host "`nDone. The result is copied, so paste it with Ctrl+V. All of Spinyl is on again."

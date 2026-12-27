@@ -55,4 +55,4 @@ function nextSong(k,ms,early){const im=[...document.querySelectorAll('#Desktop_P
  setTimeout(()=>{if(early)fire('songchange');const s=document.createElement('span');s.style.cssText='display:block;opacity:0;transform:translateX(60px);transition:.35s';s.innerHTML=`<img src="${U(n)}">`;box.append(s);s.offsetWidth;s.style.opacity=1;s.style.transform='none';document.querySelector('aside h2').textContent=T[n]+track},ms)}
 function setPlay(p){playing=p;fire('onplaypause')}function seek(p){prog=p*200000;fire('onprogress')}
 panel();
-</script><script src=/real-vinyl.js></script>
+</script><script src=/spinyl.js></script>

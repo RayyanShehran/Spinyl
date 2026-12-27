@@ -1,9 +1,9 @@
 /*
- * Real Vinyl: Spotify integration.
+ * Spinyl: Spotify integration.
  *
  * Puts a record element where Spotify shows the album cover, and leaves the
  * rest of Spotify's UI alone. Finding, cutting and spinning the record belong
- * to the engine passed to createRealVinylUI(); nothing here knows how they work.
+ * to the engine passed to createSpinylUI(); nothing here knows how they work.
  *
  * engine = {
  *   element           the canvas that shows the record
@@ -877,7 +877,7 @@ img[data-rv-cover] { opacity: 0 !important; }
 `;
 
 /* -------------------------------------------------------------------- main */
-function createRealVinylUI(engine) {
+function createSpinylUI(engine) {
   const TINT_KEY = "tint";
   const store = engine.settings;
   let tintOn = store.get(TINT_KEY) !== "off";
@@ -998,7 +998,7 @@ function createRealVinylUI(engine) {
   const more = document.createElement("button");
   more.className = "rv-more";
   more.type = "button";
-  more.setAttribute("aria-label", "Real Vinyl options");
+  more.setAttribute("aria-label", "Spinyl options");
   more.setAttribute("aria-haspopup", "menu");
   more.setAttribute("aria-expanded", "false");
   more.innerHTML =
@@ -1721,7 +1721,7 @@ function createRealVinylUI(engine) {
     try {
       run();
     } catch (e) {
-      if (!problems.length) Spicetify.showNotification?.(`Real Vinyl problem: ${e.message}`, true);
+      if (!problems.length) Spicetify.showNotification?.(`Spinyl problem: ${e.message}`, true);
       if (problems.length < 5) problems.push(`cover: ${e.stack?.split("\n").slice(0, 3).join(" ") || e}`);
     }
   };
@@ -1891,7 +1891,7 @@ function createRealVinylUI(engine) {
     menu = document.createElement("div");
     menu.className = "rv-menu";
     menu.setAttribute("role", "menu");
-    menu.setAttribute("aria-label", "Real Vinyl");
+    menu.setAttribute("aria-label", "Spinyl");
     const item = (label, run, { checked, disabled, keepOpen, value } = {}) => {
       const b = document.createElement("button");
       b.type = "button";
@@ -2153,9 +2153,9 @@ function createRealVinylUI(engine) {
     setup = document.createElement("div");
     setup.className = "rv-menu rv-setup";
     setup.setAttribute("role", "dialog");
-    setup.setAttribute("aria-label", "Set up Real Vinyl");
+    setup.setAttribute("aria-label", "Set up Spinyl");
     setup.innerHTML =
-      "<p><b>Real Vinyl is on</b><br>Add a free Discogs token so it can find photos of your albums' records. Press Alt+V to open the options at any time.</p>" +
+      "<p><b>Spinyl is on</b><br>Add a free Discogs token so it can find photos of your albums' records. Press Alt+V to open the options at any time.</p>" +
       '<div><button type="button">Add token</button><button type="button">Not now</button></div>';
     const [add, later] = setup.querySelectorAll("button");
     add.addEventListener("click", () => openMenu(null, true));
@@ -2183,7 +2183,7 @@ function createRealVinylUI(engine) {
     };
     const big = [...document.querySelectorAll("img, video, canvas, [style*='background-image']")].filter((el) => !el.closest(".rv-overlay, .rv-bg") && el.offsetWidth >= 100);
     return [
-      `Real Vinyl ${engine.getVersion()} report, window ${innerWidth}x${innerHeight}, open for ${Math.round(performance.now() / 60000)} min, ${songs} song changes, vinyl ${vinylOn ? "on" : "off"}`,
+      `Spinyl ${engine.getVersion()} report, window ${innerWidth}x${innerHeight}, open for ${Math.round(performance.now() / 60000)} min, ${songs} song changes, vinyl ${vinylOn ? "on" : "off"}`,
       navigator.userAgent,
       `mounted: ${mounted ? mounted.surface : "no"}, record: ${engine.getState().source}, token saved: ${engine.getState().hasToken}, background: ${tintOn}/${!!undoTint}, cover colors read: ${artRead}`,
       `problems: ${problems.join("; ") || "none"}`,
@@ -2287,7 +2287,7 @@ function createRealVinylUI(engine) {
   let tries = 0;
   (function addToProfileMenu() {
     try {
-      new Spicetify.Menu.Item("Real Vinyl options", false, () => setTimeout(() => openMenu(null))).register();
+      new Spicetify.Menu.Item("Spinyl options", false, () => setTimeout(() => openMenu(null))).register();
     } catch (e) {
       // Spicetify may still be starting
       if (++tries < 30) setTimeout(addToProfileMenu, 1000);
