@@ -79,7 +79,7 @@ Hover over the record and open the **…** menu, or press **Alt+V** anywhere in 
 | Use my own photo | Uses a picture from your computer for this album. You can also drop a picture on the record |
 | Find a photo | Opens an image search in your browser. Copy a picture that shows the whole record, go back to Spotify and press Ctrl+V |
 | Remove my photo | Goes back to the photo that was found (only shown when you use your own) |
-| Try another photo | Shows all the real records that were found for this album, to pick one. More can appear while it is still looking. Your choice is remembered |
+| Try another photo | Shows all the real records that were found for this album, to pick one. Where there are photos of both sides, you can pick either. More can appear while it is still looking. Your choice is remembered |
 | Change the design | For a makeshift record: nine styles (marbled, splatter, picture disc, half and half, color in color, galaxy, smoke, glitter, zoetrope) and the cover's colors to choose from. Remembered for this album |
 | Save records for downloads | Finds the records of the music you downloaded in Spotify ahead of time, one album every two minutes at most while Spotify is open. On from the start |
 | Vinyl crackle | Adds a quiet crackle |
