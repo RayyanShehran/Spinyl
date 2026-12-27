@@ -146,8 +146,8 @@
   let designed = null; // of the album that plays
   async function designsFor(song) {
     if (designed?.id === song.id) return designed.designs;
-    const img = song.art && await rvLoadFirst([song.art.replace("ab67616d00001e02", "ab67616d0000b273"), song.art]); // the large one if there is one
-    if (!img) return null;
+    const img = song.art && await rvLoadFirst([song.art.replace("ab67616d00001e02", "ab67616d0000b273"), song.art]) || await rvLoadFirst([await load("art:" + song.id) || ""]); // the large one if there is one, or the saved copy
+    if (!img) return null; keepArt(song, img);
     const cover = await createImageBitmap(img), { base, inks } = readCover(cover), seed = [...song.id].reduce((h, ch) => Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0, 2166136261);
     // Vinyl in a dull color looks dull, so there the picture itself goes on the record
     const dull = Math.max(...base) - Math.min(...base) < 60, colored = seed & 4 ? ["marbled", "splatter"] : ["splatter", "marbled"], order = dull ? ["picture disc", ...colored] : [...colored, "picture disc"];

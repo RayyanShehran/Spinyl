@@ -1592,6 +1592,7 @@ function createRealVinylUI(engine) {
     if (state.source === "made") item("Change the design", showDesigns, { keepOpen: true });
     if (state.canTryAnother || state.searching) item("Try another photo", showRecords, { keepOpen: true });
     line();
+    item("Save records for downloads", (on) => engine.setSavesDownloads(on), { checked: !!state.savesDownloads });
     item("Vinyl crackle", (on) => engine.setCrackle(on), { checked: !!state.crackle });
     item("Tonearm", () => {
       armLook = ARM_LOOKS[(ARM_LOOKS.indexOf(armLook) + 1) % ARM_LOOKS.length];
@@ -1836,6 +1837,7 @@ function createRealVinylUI(engine) {
       `last search: ${engine.getSearch()}`,
       `last search, seconds: ${engine.getTimes()}`,
       `background: ${backdrop.isConnected ? `on, ${backdrop.children.length} layer(s)` : "off"}; still painted: ${mounted ? washes(mounted.root).map(([el, n]) => `${path(el).split(" < ")[0]} ${n}`).join(", ") || "nothing" : "-"}`,
+      `saved records: ${engine.getSaved()}`,
       `albums looked up:\n  ${engine.getHistory()}`,
       ...big.filter((el) => el === mounted?.img || !el.closest("#Desktop_LeftSidebar_Id, .YourLibraryX, .Root__nav-bar, #main-view, .Root__main-view")).slice(0, 5).map((el) => {
         const r = el.getBoundingClientRect();
