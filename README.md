@@ -2,13 +2,17 @@
 
 Spinyl is an add-on for the Spotify desktop app on Windows. It replaces the album cover with a photo of the album's actual vinyl record, spinning with the music. The rest of Spotify stays as it is.
 
+![Demo: the tonearm is dragged across a clear record with blue splatter, a click shows the record beside its album cover, the arm brings on the next song with a yellow and purple record, and its lyrics open beside it](docs/demo.gif)
+
+*Moving through a song with the arm, showing the cover, going to the next song and opening the lyrics. First Cameron Winter's "Heavy Metal", then "We Were Wolves" from [Adult Prom](https://neutronfriends.bandcamp.com/album/adult-prom) by Conan Neutron & the Secret Friends. That song's lyrics and the album's artwork (by Aaron Cross) are shared under [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/), and so is that part of the recording. The pictures were resized and cropped, and the lyrics aren't timed to the song. Record photos from the Cover Art Archive ([Heavy Metal](https://musicbrainz.org/release/779ce930-01bb-4d79-bd4b-a0bea84da781), [Adult Prom](https://musicbrainz.org/release/3ea5959c-2b62-4a71-9352-24af7db2d189)). They belong to their owners.*
+
 ![Full screen: Cameron Winter's Heavy Metal, a clear record with blue splatter and a metal tonearm beside its album cover, on a background in the cover's colors](docs/full-screen.jpg)
 
 *Cameron Winter's "Heavy Metal" in full screen, after a click on the record to show the cover beside it. Record photo and cover from the [Cover Art Archive](https://musicbrainz.org/release/779ce930-01bb-4d79-bd4b-a0bea84da781). They belong to their owners.*
 
 ![Lyrics: the record on the left, and the song's lyrics beside it with the current line in white](docs/lyrics.jpg)
 
-*The lyrics view, with a record, song and lyrics made up for this picture. Both pictures were taken in the project's test page.*
+*The lyrics view, with a record, song and lyrics made up for this picture. The recording and both pictures were made in the project's test page.*
 
 It runs on [Spicetify](https://spicetify.app), a free tool that adds extensions to Spotify. It was last used with **Spotify 1.3.14** and **Spicetify 2.46.7** on Windows. Other versions may work but haven't been tried.
 
