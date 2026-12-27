@@ -64,6 +64,8 @@ The token is stored on your computer and sent only to Discogs. Don't share it or
 - **Tonearm:** tap it to pause, and tap again to play. You can also drag it across the record to move through the song. Lift it off to pause, and put it back to play. Drag it in over the label for the next song, or push it out past its rest for the previous one. The small text at the needle says what letting go does.
 - **Record:** hold it to stop the music, turn it to move through the song (one turn is 15 seconds), and let go to play on.
 - **Click the record** to see it next to its album cover. Click again to go back.
+- **Full screen** shows only the record, the song and the album. Press **Esc**, or the second button beside the record, to get Spotify's controls back. The button hides them again, and another Esc leaves full screen.
+- **Lyrics:** in full screen, press **L** or the third button beside the record to see the lyrics next to it. Click a line to jump there, or scroll through them. Press **L** again to go back.
 
 Hover over the record and open the **…** menu, or press **Alt+V** anywhere in Spotify:
 
@@ -79,7 +81,7 @@ Hover over the record and open the **…** menu, or press **Alt+V** anywhere in 
 | Vinyl crackle | Adds a quiet crackle |
 | Tonearm | Silver, graphite or off |
 | Album color background | Colors the background from the album cover |
-| Clean full screen | Full screen shows only the record, the song and the album. Press Esc, or the button below **…**, to get Spotify's controls back. Another Esc leaves full screen |
+| Lyrics layout | How full screen shows the lyrics: **Whole vinyl** beside them, or a **Big vinyl** partly off the screen with larger lyrics |
 | Discogs token | Adds or changes your token |
 | Show the real black record | Appears when a makeshift record is shown although a real one was found. **Show a made-up record** goes back. Your choice is remembered for this album |
 | Check my albums | Looks up 30 of your albums in the background, which takes several minutes. Afterwards **Copy album check** copies what was found and why photos were refused, and **Copy its photos** copies a picture of the photos of albums without a colored record. Needs a Discogs token, which isn't in either |
@@ -138,12 +140,15 @@ For anything else, choose **Copy problem report** in the menu and add it to a [n
 
 - Discogs photos are for non-commercial use only, aren't shown once they are six hours old, and carry a "Data provided by Discogs" link.
 - Photos from the Cover Art Archive, your own pictures and made-up records stay saved and need no internet. Photos from Discogs are deleted after six hours. The add-on remembers which one it was, so later it loads just that photo and doesn't search again. For the 10 albums you play most, that happens before the six hours are over.
+- The lyrics come from Spotify itself. They are kept only until Spotify is closed.
 - Without internet, an album whose Discogs photo has run out shows a made-up record until you're back online.
 - Other photos come from the [Cover Art Archive](https://coverartarchive.org), found through [MusicBrainz](https://musicbrainz.org).
 - If a server refuses a direct download, the address of the photo goes through Spicetify's proxy. Your token never does.
 - Real Vinyl isn't affiliated with, sponsored or endorsed by Spotify, Discogs or Spicetify. This application uses Discogs' API but is not affiliated with, sponsored or endorsed by Discogs. 'Discogs' is a trademark of Zink Media, LLC.
 
 ## Change the code
+
+`tools/memory-test.ps1` measures Spotify's memory while songs are skipped, with parts of Real Vinyl switched off one by one (Windows, about 15 minutes, restarts Spotify several times).
 
 `real-vinyl.js` is built, so edit the files in `src/` and run `npm run build` (needs Python and Node.js).
 

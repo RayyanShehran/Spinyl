@@ -31,7 +31,7 @@
     mine.ready = true; tell("Album check finished. Copy the result in the … menu.");
   }
   async function small(blob) {
-    try { const i = await createImageBitmap(blob), k = THUMB / Math.max(i.width, i.height), c = new OffscreenCanvas(THUMB, THUMB), x = c.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(i, (THUMB - i.width * k) / 2, (THUMB - i.height * k) / 2, i.width * k, i.height * k); return c; } catch { return null; }
+    try { const i = await createImageBitmap(new Blob([blob])), k = THUMB / Math.max(i.width, i.height), c = new OffscreenCanvas(THUMB, THUMB), x = c.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(i, (THUMB - i.width * k) / 2, (THUMB - i.height * k) / 2, i.width * k, i.height * k); return c; } catch { return null; }
   }
   // The photos of the albums without a real record in color, with what was measured. Green: a record.
   async function checkSheet() {
