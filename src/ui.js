@@ -21,8 +21,8 @@
  * }
  */
 const RV_SPRITES = {
-  silver: { arm: "@@arm-silver.webp@@", base: "@@base-silver.webp@@" },
-  graphite: { arm: "@@arm-graphite.webp@@", base: "@@base-graphite.webp@@" },
+  silver: { arm: "@@arm-silver.webp@@", base: "@@base-silver.webp@@", knob: "@@knob-silver.webp@@" },
+  graphite: { arm: "@@arm-graphite.webp@@", base: "@@base-graphite.webp@@", knob: "@@knob-graphite.webp@@" },
   armShadow: "@@arm-shadow.webp@@",
   baseShadow: "@@base-shadow.webp@@",
 };
@@ -266,6 +266,112 @@ function rvCreateTonearm({ onDrop, onDrag, onTap, getLabel }) {
     },
     getPose: () => ({ angle, lift, target }),
   };
+}
+
+/* ------------------------------------------------------------- volume knob
+ * In the front right corner, straight in front of the tonearm's base and as far from the front as that is from the back.
+ * getLevel() -> 0..1, or null while it isn't known; onChange(level)
+ */
+const RV_KNOB = { x: 94, y: 93, size: 10, turn: 135, ticks: 31 }; // in % of the square; turn: degrees to each side of the middle
+function rvCreateKnob({ getLevel, onChange }) {
+  const { x, y, size, turn, ticks } = RV_KNOB;
+  const root = document.createElement("div");
+  root.className = "rv-deck";
+  root.innerHTML =
+    `<div class="rv-knob" style="left:${x - size / 2}%;top:${y - size / 2}%;width:${size}%;height:${size}%"><div class="rv-knob-shadow"></div><img alt="" draggable="false">` +
+    '<div class="rv-knob-mark"></div><svg viewBox="-72 -72 144 144" aria-hidden="true"></svg>' +
+    '<div class="rv-knob-grip" role="slider" tabindex="0" aria-label="Volume" aria-valuemin="0" aria-valuemax="100"></div><div class="rv-level"></div></div>';
+  const [knob, face, mark, scale, grip, label] = [".rv-knob", "img", ".rv-knob-mark", "svg", ".rv-knob-grip", ".rv-level"].map((s) => root.querySelector(s));
+  scale.innerHTML = Array.from({ length: ticks }, (_, i) => `<path d="M0-62v5" transform="rotate(${-turn + (i * 2 * turn) / (ticks - 1)})"/>`).join("");
+
+  let level = null;
+  let before = 0.5; // muted from there
+  let drag = null; // { at, level, x, y, moved }
+  let ownUntil = 0; // Spotify takes a moment to say the new volume
+  let timer = 0;
+  const draw = () => {
+    root.hidden = level === null;
+    if (root.hidden) return;
+    const percent = Math.round(level * 100);
+    mark.style.transform = `rotate(${((level * 2 - 1) * turn).toFixed(2)}deg)`;
+    [...scale.children].forEach((t, i) => t.classList.toggle("rv-lit", percent > 0 && i <= level * (ticks - 1) + 0.01));
+    label.textContent = percent ? `${percent}%` : "Muted";
+    grip.setAttribute("aria-valuenow", percent);
+    grip.setAttribute("aria-valuetext", label.textContent);
+  };
+  const show = () => {
+    knob.classList.add("rv-live");
+    clearTimeout(timer);
+    if (!drag) timer = setTimeout(() => knob.classList.remove("rv-live"), 1100);
+  };
+  const refresh = () => {
+    if (drag || performance.now() < ownUntil) return;
+    const now = getLevel();
+    if (now === level) return;
+    level = now;
+    draw();
+  };
+  const set = (to) => {
+    level = Math.min(1, Math.max(0, to));
+    ownUntil = performance.now() + 800;
+    draw();
+    show();
+    onChange(level);
+  };
+  /* By the wheel, on the record as well. A notch is 5%, and a touchpad's small steps add up to the same. */
+  const onWheel = (e) => {
+    if (e.ctrlKey || root.hidden || !root.checkVisibility()) return;
+    refresh();
+    if (level === null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const by = e.deltaMode ? e.deltaY * 33 : e.deltaY;
+    if (by) set(level - Math.max(-0.05, Math.min(0.05, by / 2000)));
+  };
+  const angleAt = (e) => {
+    const r = knob.getBoundingClientRect();
+    return (Math.atan2(e.clientX - r.left - r.width / 2, r.top + r.height / 2 - e.clientY) * 180) / Math.PI;
+  };
+  grip.addEventListener("pointerdown", (e) => {
+    if (e.button || level === null) return;
+    try { grip.setPointerCapture(e.pointerId); } catch {}
+    drag = { at: angleAt(e), level, x: e.clientX, y: e.clientY, moved: false };
+    knob.classList.add("rv-turned");
+    show();
+  });
+  grip.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    const at = angleAt(e);
+    if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4) return;
+    drag.moved = true;
+    // At both ends it stays, with a little slack before it turns back
+    drag.level = Math.min(1.04, Math.max(-0.04, drag.level + (((at - drag.at + 540) % 360) - 180) / (2 * turn)));
+    drag.at = at;
+    set(drag.level);
+  });
+  const letGo = (tapped) => {
+    if (!drag) return;
+    const { moved } = drag;
+    drag = null;
+    knob.classList.remove("rv-turned");
+    show();
+    if (moved || !tapped) return;
+    if (level > 0) before = level, set(0);
+    else set(before);
+  };
+  grip.addEventListener("pointerup", () => letGo(true));
+  grip.addEventListener("pointercancel", () => letGo(false));
+  grip.addEventListener("lostpointercapture", () => letGo(false));
+  grip.addEventListener("keydown", (e) => {
+    const by = { ArrowUp: 0.05, ArrowRight: 0.05, ArrowDown: -0.05, ArrowLeft: -0.05 }[e.key];
+    if (!by || e.ctrlKey || e.altKey || e.metaKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    refresh();
+    set(level + by);
+  });
+  draw();
+  return { element: root, grip, refresh, onWheel, setFinish: (finish) => { face.src = RV_SPRITES[finish].knob; } };
 }
 
 /* -------------------------------------------------------------- background
@@ -736,9 +842,9 @@ img[data-rv-cover] { opacity: 0 !important; }
 
 /* --rv-s is the record's width, --rv-x how far it is moved out of the sleeve */
 .rv-overlay { position: absolute; z-index: 1; pointer-events: none; overflow-x: clip; overflow-y: visible; }
-.rv-overlay.rv-smooth, .rv-smooth > :is(.rv-record, .rv-tonearm, .rv-sleeve) {
+.rv-overlay.rv-smooth, .rv-smooth > :is(.rv-record, .rv-tonearm, .rv-deck, .rv-sleeve) {
   transition: left .55s cubic-bezier(.3, 0, .1, 1), top .55s cubic-bezier(.3, 0, .1, 1), width .55s cubic-bezier(.3, 0, .1, 1), height .55s cubic-bezier(.3, 0, .1, 1), opacity .4s; }
-.rv-record, .rv-tonearm { position: absolute; top: 0; left: var(--rv-x); width: var(--rv-s); height: var(--rv-s); }
+.rv-record, .rv-tonearm, .rv-deck { position: absolute; top: 0; left: var(--rv-x); width: var(--rv-s); height: var(--rv-s); }
 .rv-record { isolation: isolate; border-radius: 50%; pointer-events: auto; cursor: grab; touch-action: none; }
 .rv-turning .rv-record { cursor: grabbing; }
 .rv-record:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
@@ -760,10 +866,26 @@ img[data-rv-cover] { opacity: 0 !important; }
 .rv-tonearm img, .rv-grip, .rv-time { position: absolute; }
 .rv-grip { pointer-events: auto; cursor: grab; touch-action: none; }
 .rv-held .rv-grip { cursor: grabbing; }
-.rv-time { transform: translate(-50%, 14px); padding: 3px 8px; border-radius: 4px; background: rgb(0 0 0 / .8); color: #fff;
+.rv-time { transform: translate(-50%, 14px); }
+.rv-time, .rv-level { padding: 3px 8px; border-radius: 4px; background: rgb(0 0 0 / .8); color: #fff;
   font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rv-time[hidden] { display: none; }
 .rv-tonearm img { max-width: none; user-select: none; will-change: transform; }
+
+/* The volume knob, only where Spotify's own volume is hidden */
+.rv-deck[hidden], :root:not([data-rv-bare]) .rv-deck { display: none; }
+.rv-knob, .rv-knob > * { position: absolute; }
+.rv-knob-shadow { inset: 5%; border-radius: 50%; box-shadow: calc(var(--rv-s) * .004) calc(var(--rv-s) * .006) calc(var(--rv-s) * .018) rgb(0 0 0 / .6), 1px 2px 4px rgb(0 0 0 / .5); }
+.rv-knob img, .rv-knob-mark { inset: 0; width: 100%; height: 100%; user-select: none; }
+.rv-knob-mark::after { content: ""; position: absolute; left: 48.4%; top: 15%; width: 3.2%; min-width: 1.5px; height: 19%; border-radius: 9px; background: #101012; box-shadow: .5px .5px 0 rgb(255 255 255 / .55); }
+.rv-knob svg { inset: -22%; width: 144%; height: 144%; opacity: 0; transition: opacity .35s; stroke: #fff; stroke-width: 1.6; stroke-linecap: round; pointer-events: none; }
+.rv-knob path { opacity: .3; }
+.rv-knob path.rv-lit { opacity: 1; }
+.rv-knob-grip { inset: 0; border-radius: 50%; pointer-events: auto; cursor: grab; touch-action: none; }
+.rv-turned .rv-knob-grip { cursor: grabbing; }
+.rv-knob-grip:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.rv-knob .rv-level { left: 50%; bottom: 128%; transform: translateX(-50%); opacity: 0; transition: opacity .35s; }
+.rv-live :is(svg, .rv-level), .rv-knob:hover svg { opacity: 1 !important; transition-duration: .12s !important; }
 
 .rv-credit { position: absolute; z-index: 2; left: 0; top: 0; white-space: nowrap; font-size: 11px; line-height: 14px;
   color: #fff; opacity: .6; pointer-events: auto; text-decoration: none; }
@@ -890,6 +1012,7 @@ function createSpinylUI(engine) {
   const ARM_LOOKS = ["silver", "graphite", "off"];
   let armLook = ARM_LOOKS.includes(store.get("arm")) ? store.get("arm") : "silver";
   let vinylOn = store.get("vinyl") !== "off";
+  let knobOn = store.get("knob") !== "off";
   let peeking = false; // the bars are back for now, until full screen is left
   let mounted = null; // { surface, root, img, host, frames }
   let lyricsOn = store.get("lyrics") === "on"; // the song's lyrics beside the record, in the clean full screen
@@ -995,7 +1118,29 @@ function createSpinylUI(engine) {
       if (!player.isPlaying()) player.play();
     },
   });
-  tonearm.setFinish(armLook);
+  /* Spotify's volume, from 0 to 1 */
+  const volume = { timer: 0, at: -1e9, to: 0 };
+  const knob = rvCreateKnob({
+    getLevel() {
+      const now = Spicetify.Player.getVolume?.();
+      return knobOn && Spicetify.Player.setVolume && Number.isFinite(now) ? Math.min(1, Math.max(0, now)) : null;
+    },
+    // While it is turned Spotify hears of it a few times a second, and of the last place in any case
+    onChange(level) {
+      volume.to = level;
+      volume.timer ||= setTimeout(() => {
+        volume.timer = 0;
+        volume.at = performance.now();
+        Spicetify.Player.setVolume(volume.to);
+      }, Math.max(0, 80 - (performance.now() - volume.at)));
+    },
+  });
+  setInterval(() => bare && !document.hidden && knob.refresh(), 400);
+  const setFinish = () => {
+    tonearm.setFinish(armLook);
+    knob.setFinish(armLook === "off" ? "silver" : armLook);
+  };
+  setFinish();
   const credit = document.createElement("a");
   credit.className = "rv-credit";
   credit.target = "_blank";
@@ -1021,14 +1166,15 @@ function createSpinylUI(engine) {
   lyricsButton.setAttribute("aria-label", "Lyrics (L)");
   lyricsButton.innerHTML =
     '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M2 3.5h12M2 8h8M2 12.5h10"/></svg>';
-  overlay.append(record, sleeve, tonearm.element, credit, more, bars, lyricsButton);
+  overlay.append(record, sleeve, tonearm.element, knob.element, credit, more, bars, lyricsButton);
   // The cover underneath is often a link; the add-on's own controls are not.
-  for (const el of [more, bars, lyricsButton, credit, record, sleeve, tonearm.grip]) for (const type of ["click", "mousedown", "pointerdown", "dblclick", "dragstart"]) {
+  for (const el of [more, bars, lyricsButton, credit, record, sleeve, tonearm.grip, knob.grip]) for (const type of ["click", "mousedown", "pointerdown", "dblclick", "dragstart"]) {
     el.addEventListener(type, (e) => {
       e.stopPropagation();
       if (el !== credit && type !== "pointerdown") e.preventDefault();
     });
   }
+  for (const el of [record, sleeve, tonearm.grip, knob.grip]) el.addEventListener("wheel", knob.onWheel, { passive: false });
   const toggleBoth = () => {
     if (words.shown) return; // no room for the cover beside the lyrics
     both = !both;
@@ -1332,6 +1478,7 @@ function createSpinylUI(engine) {
         hushBars(); // where they are now, before the picture grows over them
         root.setAttribute("data-rv-stage", "");
         document.documentElement.setAttribute("data-rv-bare", "");
+        knob.refresh();
         // From the corner of the window, also where a parent moves what is fixed
         const r = root.getBoundingClientRect();
         root.style.setProperty("--rv-left", `${-r.left}px`);
@@ -1964,9 +2111,14 @@ function createSpinylUI(engine) {
     item("Tonearm", () => {
       armLook = ARM_LOOKS[(ARM_LOOKS.indexOf(armLook) + 1) % ARM_LOOKS.length];
       store.set("arm", armLook);
-      tonearm.setFinish(armLook);
+      setFinish();
       place(true);
     }, { value: () => armLook[0].toUpperCase() + armLook.slice(1) });
+    item("Volume knob", (on) => {
+      knobOn = on;
+      store.set("knob", on ? "on" : "off");
+      knob.refresh();
+    }, { checked: knobOn });
     item("Album color background", (on) => {
       tintOn = on;
       store.set(TINT_KEY, on ? "on" : "off");
@@ -2208,6 +2360,7 @@ function createSpinylUI(engine) {
       `last search, seconds: ${engine.getTimes()}`,
       `background: ${backdrop.isConnected ? `on, ${backdrop.children.length} layer(s)` : "off"}; still painted: ${mounted ? washes(mounted.root).map(([el, n]) => `${path(el).split(" < ")[0]} ${n}`).join(", ") || "nothing" : "-"}`,
       `lyrics: ${lyricsOn ? "on" : "off"}, ${words.lines ? `${words.lines.length} lines${words.synced ? "" : ", not timed"}` : "-"}, problem: ${engine.getLyricsProblem()}`,
+      `volume: ${Spicetify.Player.getVolume?.()}, knob ${knobOn ? "on" : "off"}`,
       `saved records: ${engine.getSaved()}`,
       `memory: ${engine.getMemory()}`,
       `albums looked up:\n  ${engine.getHistory()}`,
