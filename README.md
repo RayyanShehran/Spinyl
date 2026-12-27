@@ -67,6 +67,7 @@ The token is stored on your computer and sent only to Discogs. Don't share it or
 - **Record:** hold it to stop the music, turn it to move through the song (one turn is 15 seconds), and let go to play on.
 - **Click the record** to see it next to its album cover. Click again to go back.
 - **Full screen** shows only the record, the song and the album. Press **Esc**, or the second button beside the record, to get Spotify's controls back. The button hides them again, and another Esc leaves full screen.
+- **Volume knob:** in full screen, turn the knob in front of the tonearm, or scroll over the record. Click the knob to mute, and click again to go back. It is Spotify's own volume. With Spotify's controls showing, use Spotify's slider.
 - **Lyrics:** in full screen, press **L** or the third button beside the record to see the lyrics next to it. Click a line to jump there, or scroll through them. Press **L** again to go back.
 
 Hover over the record and open the **…** menu, or press **Alt+V** anywhere in Spotify:
@@ -82,6 +83,7 @@ Hover over the record and open the **…** menu, or press **Alt+V** anywhere in 
 | Save records for downloads | Finds the records of the music you downloaded in Spotify ahead of time, one album every two minutes at most while Spotify is open. On from the start |
 | Vinyl crackle | Adds a quiet crackle |
 | Tonearm | Silver, graphite or off |
+| Volume knob | Shows the volume knob in full screen |
 | Album color background | Colors the background from the album cover |
 | Lyrics layout | How full screen shows the lyrics: **Whole vinyl** beside them, or a **Big vinyl** partly off the screen with larger lyrics |
 | Discogs token | Adds or changes your token |
