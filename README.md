@@ -2,13 +2,17 @@
 
 Spinyl is an add-on for the Spotify desktop app on Windows. It replaces the album cover with a photo of the album's actual vinyl record, spinning with the music. The rest of Spotify stays as it is.
 
+![Demo: the tonearm is dragged across a clear record with blue splatter, a click shows the record beside its album cover, the arm brings on the next song with a yellow and purple record, and its lyrics open beside it](docs/demo.gif)
+
+*Moving through a song with the arm, showing the cover, going to the next song and opening the lyrics. First Cameron Winter's "Heavy Metal", then "We Were Wolves" from [Adult Prom](https://neutronfriends.bandcamp.com/album/adult-prom) by Conan Neutron & the Secret Friends. That song's lyrics and the album's artwork (by Aaron Cross) are shared under [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/), and so is that part of the recording. The pictures were resized and cropped, and the lyrics aren't timed to the song. Record photos from the Cover Art Archive ([Heavy Metal](https://musicbrainz.org/release/779ce930-01bb-4d79-bd4b-a0bea84da781), [Adult Prom](https://musicbrainz.org/release/3ea5959c-2b62-4a71-9352-24af7db2d189)). They belong to their owners.*
+
 ![Full screen: Cameron Winter's Heavy Metal, a clear record with blue splatter and a metal tonearm beside its album cover, on a background in the cover's colors](docs/full-screen.jpg)
 
 *Cameron Winter's "Heavy Metal" in full screen, after a click on the record to show the cover beside it. Record photo and cover from the [Cover Art Archive](https://musicbrainz.org/release/779ce930-01bb-4d79-bd4b-a0bea84da781). They belong to their owners.*
 
 ![Lyrics: the record on the left, and the song's lyrics beside it with the current line in white](docs/lyrics.jpg)
 
-*The lyrics view, with a record, song and lyrics made up for this picture. Both pictures were taken in the project's test page.*
+*The lyrics view, with a record, song and lyrics made up for this picture. The recording and both pictures were made in the project's test page.*
 
 It runs on [Spicetify](https://spicetify.app), a free tool that adds extensions to Spotify. It was last used with **Spotify 1.3.14** and **Spicetify 2.46.7** on Windows. Other versions may work but haven't been tried.
 
@@ -69,6 +73,7 @@ The token is stored on your computer and sent only to Discogs. Don't share it or
 - **Record:** hold it to stop the music, turn it to move through the song (one turn is 15 seconds), and let go to play on.
 - **Click the record** to see it next to its album cover. Click again to go back.
 - **Full screen** shows only the record, the song and the album. Press **Esc**, or the second button beside the record, to get Spotify's controls back. The button hides them again, and another Esc leaves full screen.
+- **Volume knob:** in full screen, turn the knob in front of the tonearm, or scroll over the record. Click the knob to mute, and click again to go back. It is Spotify's own volume. With Spotify's controls showing, use Spotify's slider.
 - **Lyrics:** in full screen, press **L** or the third button beside the record to see the lyrics next to it. Click a line to jump there, or scroll through them. Press **L** again to go back.
 
 Hover over the record and open the **…** menu, or press **Alt+V** anywhere in Spotify:
@@ -84,6 +89,7 @@ Hover over the record and open the **…** menu, or press **Alt+V** anywhere in 
 | Save records for downloads | Finds the records of the music you downloaded in Spotify ahead of time, one album every two minutes at most while Spotify is open. On from the start |
 | Vinyl crackle | Adds a quiet crackle |
 | Tonearm | Silver, graphite or off |
+| Volume knob | Shows the volume knob in full screen |
 | Album color background | Colors the background from the album cover |
 | Lyrics layout | How full screen shows the lyrics: **Whole vinyl** beside them, or a **Big vinyl** partly off the screen with larger lyrics |
 | Discogs token | Adds or changes your token |
