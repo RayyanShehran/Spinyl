@@ -499,7 +499,7 @@
         // Vinyl in color can't be told from its label
         if (o.drawn && colored) { count("only the label"); seen.photos.push(`${m.n + 1} only the label`); return; } step("record found"); seen.photos.push(`${m.n + 1} ${o.drawn ? "LABEL ON BLACK" : o.dark ? "BLACK" : "OK"} ${o.px}px`); log.keep?.(file, `${id} ${m.n + 1} ${o.px}px`, 2);
         if (log.cover) suits(o, log.cover); if (o.wrong) seen.photos.push(`${m.n + 1} picture doesn't match the cover`);
-        got.push({ url: await asText(o.image), score: o.score + o.clear, px: o.px, dark: o.dark, label: o.label, drawn: o.drawn, off: o.off, wrong: o.wrong, rank, link: rel.uri, from: [id, m.n] });
+        got.push({ url: await asText(o.image), score: o.score + o.clear, px: o.px, dark: o.dark, label: o.label, drawn: o.drawn, off: o.off, wrong: o.wrong, rank, link: rel.uri, from: [id, m.n], name: (rel.formats || []).map(f => f.text).find(Boolean) || (picture === true ? "Picture disc" : "") });
         if (fine(o)) m === photos[i] ? enough() : setTimeout(enough, 2500); // not whichever loads first, or the choice would change from day to day
       } catch (e) { count(`failed: ${String(e?.message || e).slice(0, 60)}`); } }))]);
       const lead = got.find(o => o.from[1] === photos[i].n && fine(o)); if (lead) lead.score += 2;
@@ -551,7 +551,7 @@
       const few = () => i < colored.length && results.filter(r => r?.some(o => kind(o) === 0 && o.px >= SHARP)).length < CHOICES;
       if (first && !larger() && !few()) return;
       if (i >= colored.length + 4 && results.some(r => r?.some(o => !o.drawn))) { results[i] = []; if (!first && (first = best()) && alive()) onFirst([first]); return; } // the rest is only for albums without any
-      const photos = await photosOf(hits[i].id, i, () => alive() && (!first || i <= first.rank || larger() || few()), undefined, song.log); for (const o of photos) { o.flair = special; o.far = taste(textOf(hits[i]), cover) % 10; } results[i] = photos.sort(order);
+      const photos = await photosOf(hits[i].id, i, () => alive() && (!first || i <= first.rank || larger() || few()), undefined, song.log); for (const o of photos) { o.flair = special; o.far = taste(textOf(hits[i]), cover) % 10; } results[i] = photos.sort(order); song.more?.(photos);
       if (!first && (first = best()) && alive()) onFirst([first]);
       if (photos[0]) settleSoon(photos[0]);
     };
@@ -560,7 +560,7 @@
     clearTimeout(hurry);
     if (!alive()) return null;
     hits.some(r => lost.has(r.id)) ? unsure.add(song.id) : unsure.delete(song.id);
-    return first ? [first, ...results.flat().filter(o => o && o !== first).sort(order)].slice(0, 8) : [];
+    return first ? [first, ...results.flat().filter(o => o && o !== first).sort(order)].slice(0, MOST) : [];
   }
   // A larger photo of a record that is as special and about as close to the cover's colors. The first one gives way to it, once.
   const larger = (first, others) => others.filter(o => kind(o) === 0 && !!o.off <= !!first.off && (o.flair || 0) >= (first.flair || 0) && (o.far || 0) <= (first.far || 0) + 1 && size(o) > size(first) && o.px > first.px * 1.2).sort(order)[0];
@@ -594,7 +594,7 @@
           let file = `${base}mbid-${r.id}-${m.id}_thumb1200.jpg`; const photo = await download(file).catch(() => download(file = file.replace("_thumb1200", ""))); // older ones have no copy of that size
           const o = await inspect(photo, 20 + i, alive, look(r.disambiguation)); if (!o || (o.drawn && tint(r))) continue;
           suits(o, cover);
-          onPhoto({ ...await archived(o, 20 + i, file, look(r.disambiguation)), flair: tint(r) ? flair(r.disambiguation) : 0, far: tint(r) ? off(r) % 10 : 3 });
+          onPhoto({ ...await archived(o, 20 + i, file, look(r.disambiguation)), name: r.disambiguation || "", flair: tint(r) ? flair(r.disambiguation) : 0, far: tint(r) ? off(r) % 10 : 3 });
           if (!o.dark && !o.wrong && o.px > SHARP) return; // the other side looks the same
         }
       } catch {}
@@ -603,13 +603,14 @@
   // Asks both at once. Discogs goes first, because it knows the popular pressings. The archive steps in when
   // Discogs has no sharp photo in color, or nothing at all.
   const PATIENCE = 5000;
-  const CHOICES = 6; // so many pressings to choose from
+  const CHOICES = 6, MOST = 12; // so many pressings, and photos of them, to choose from
   async function search(song, alive, onFirst) {
     // Six hours later the photo has to be fetched again, but not looked for again: an album keeps its photo. One picked by hand comes first.
     const mine = await load("mine2:" + song.id), pick = Array.isArray(mine) ? mine : ls.get("token") && await load("pick10:" + song.id);
     // It is shown at once. The other records are looked for after that, for "Try another photo".
     const withOthers = async again => { onFirst(again); const others = await searchBoth(song, alive, () => {}).catch(() => []);
-      return others && [...again, ...others.filter(o => o.from[0] !== pick[0] || o.from[1] !== pick[1])].slice(0, 8); };
+      for (const o of again) o.name ||= others?.find(c => c.from[0] === pick[0] && c.from[1] === pick[1])?.name;
+      return others && [...again, ...others.filter(o => o.from[0] !== pick[0] || o.from[1] !== pick[1])].slice(0, MOST); };
     if (pick?.[0] === "archive") { try { const o = await inspect(await download(pick[1]), 0, alive, pick[2]); if (o) return withOthers([await archived(o, 0, ...pick.slice(1))]); } catch {} }
     else if (pick && ls.get("token")) {
       const again = await photosOf(pick[0], 0, alive, pick[1], song.log).catch(() => []);
@@ -624,7 +625,7 @@
     const good = o => o && kind(o) === 0 && !o.off && o.px >= SHARP;
     const show = o => { if (!first && o && alive()) { first = o; onFirst([o]); enough(); } };
     const art = coverColors(song.art).catch(() => []);
-    const archive = searchArchive(song, alive, art, o => { extra.push(o); if (waiting && good(o)) show(o); }).catch(() => {});
+    const archive = searchArchive(song, alive, art, o => { extra.push(o); song.more?.([o]); if (waiting && good(o)) show(o); }).catch(() => {});
     if (!waiting) {
       try { own = await searchDiscogs(song, alive, art, ([o]) => { if (good(o)) show(o); }) || []; } catch (e) { error = e; if (e.message === "badtoken") throw e; }
       waiting = true;
@@ -636,16 +637,16 @@
     if (!alive()) return null;
     await archive;
     const rest = [...own, ...extra].filter(o => o !== first).sort(order), top = first && larger(first, rest);
-    return first ? [...(top ? [top] : []), first, ...rest.filter(o => o !== top)].slice(0, 8) : [];
+    return first ? [...(top ? [top] : []), first, ...rest.filter(o => o !== top)].slice(0, MOST) : [];
   }
   // One search per album, shared by the song that plays and the look ahead
   const searches = new Map();
   // Nothing was found, but not everything answered: that is no reason to remember that there is no photo
   const doubtful = s => unanswered.has(s.id) || unsure.has(s.id);
-  const keptAs = id => (ls.get("token") ? "dg14:" : "ca14:") + id;
+  const keptAs = id => (ls.get("token") ? "dg15:" : "ca15:") + id;
   function lookUp(s) {
     let q = searches.get(s.id); if (q) return q;
-    s.log = newLog(); q = { stop: false, log: s.log }; searches.set(s.id, q);
+    s.log = newLog(); q = { stop: false, log: s.log, got: [], tell: null }; s.more = list => { q.got.push(...list); q.tell?.(); }; searches.set(s.id, q);
     q.first = new Promise(res => { q.all = search(s, () => !q.stop, res).then(list => { if (list && (list.length || !doubtful(s))) save(keptAs(s.id), { at: Date.now(), list }); return list; }).finally(() => { res(null); if (searches.get(s.id) === q) searches.delete(s.id); }); });
     q.all.catch(() => {});
     return q;
@@ -936,9 +937,15 @@
       const first = await q.first; found = true; q.log.step(first ? "shown" : "nothing found"); if (!alive()) return;
       const off = first && await offColor(s, first); if (!alive()) return;
       if (off) { await Promise.race([q.all.catch(() => {}), new Promise(r => setTimeout(r, 6000))]); if (!alive()) return; } // a better one may still turn up
-      if (first) { choices = first; pick = 0; shownAt = Date.now(); off ? await showMade(s, alive, first) : showChoice(); if (!alive()) return; }
-      const list = await q.all; if (!alive() || !list) return;
-      const now = choices[pick]?.url;
+      // Each further record can be picked as soon as it is found
+      const same = (a, b) => a.from + "" === b.from + "";
+      q.tell = () => { if (alive() && choices.some(o => !o.made)) choices = [...choices, ...q.got.filter((o, n) => !choices.some(c => !c.made && same(c, o)) && q.got.findIndex(g => same(g, o)) === n)]; };
+      if (first) { choices = first; pick = 0; shownAt = Date.now(); off ? await showMade(s, alive, first) : showChoice(); if (!alive()) return; q.tell(); }
+      const list = await q.all; q.tell = null; if (!alive() || !list) return;
+      const chosen = choices[pick], now = chosen?.url, byHand = Array.isArray(await load("mine2:" + s.id)); if (!alive()) return;
+      // One picked by hand meanwhile stays, also if it isn't among the best
+      if (byHand && chosen && !chosen.made && !list.some(c => c.url === now)) list.push(chosen);
+      if (byHand && chosen && !chosen.made) save(keptAs(s.id), { at: Date.now(), list, pick: list.findIndex(c => c.url === now) });
       if (await offColor(s, list)) { if (alive()) { shownAt = Date.now(); remember(s, list, q.log); await showMade(s, alive, list); lookAhead(); } return; } if (!alive()) return;
       choices = list; shownAt = Date.now(); remember(s, list, q.log); lookAhead();
       if (list.length) { pick = Math.max(0, pick && list.findIndex(c => c.url === now)); if (list[pick].url === now) text(); else showChoice(); }
@@ -1011,7 +1018,7 @@
  *   getState() -> { source: "discogs" | "archive" | "made" | "own" | "none", discogsUrl, note,
  *                   canTryAnother, crackle, hasToken }
  *   onShown()         the record came on screen
- *   useOwnPhoto(file), removeOwnPhoto(), tryAnotherPhoto(), setCrackle(on), setToken(text)
+ *   useOwnPhoto(file), removeOwnPhoto(), getRecords(), showRecord(key), setCrackle(on), setToken(text)
  * }
  */
 const RV_SPRITES = {
@@ -1065,6 +1072,10 @@ function rvArmProgress(angle) {
  * onTap() runs when it is only tapped.
  * getLabel(progress) is the text shown next to the needle meanwhile.
  */
+/* Past the last groove the arm is over the label, and past its rest it is pushed away: that skips to the next song or goes back
+ * to the previous one. Both take a clear push, and the arm follows the mouse only partly there. */
+const RV_SKIP = { next: 6, back: 10 }; // degrees by the mouse
+const RV_SKIP_GIVE = 0.6;
 /* The end of a drag also counts as a click on whatever is under the mouse. */
 function rvSwallowClick() {
   const swallow = (e) => (e.stopPropagation(), e.preventDefault());
@@ -1116,7 +1127,7 @@ function rvCreateTonearm({ onDrop, onDrag, onTap, getLabel }) {
   let playing = false;
   let frame = 0;
   let last = 0;
-  let drag = null; // { from, moved, x, y, back }
+  let drag = null; // { from, moved, x, y, back, skip }
 
   const draw = () => {
     grip.style.transform = `rotate(${angle.toFixed(3)}deg)`;
@@ -1176,25 +1187,25 @@ function rvCreateTonearm({ onDrop, onDrag, onTap, getLabel }) {
   };
   const letGo = (dropped) => {
     if (!drag) return;
-    const { moved, back } = drag;
+    const { moved, back, skip } = drag;
     drag = null;
     label.hidden = true;
     root.classList.remove("rv-held");
     rvSwallowClick();
     const progress = onRecord(target);
     if (dropped && moved) {
-      playing = progress !== null;
+      playing = progress !== null && !skip;
       target = playing ? rvArmAngle(progress) : RV_GEO.restAngle;
     } else target = back;
     wake();
-    if (moved) onDrop(progress, !dropped);
+    if (moved) onDrop(progress, !dropped, skip);
     else if (dropped) onTap();
   };
   grip.addEventListener("pointerdown", (e) => {
     if (e.button) return;
     e.preventDefault();
     try { grip.setPointerCapture(e.pointerId); } catch {}
-    drag = { from: angle - pointerAngle(e), moved: false, x: e.clientX, y: e.clientY, back: target };
+    drag = { from: angle - pointerAngle(e), moved: false, x: e.clientX, y: e.clientY, back: target, skip: null };
     target = angle;
     root.classList.add("rv-held");
     wake();
@@ -1204,12 +1215,19 @@ function rvCreateTonearm({ onDrop, onDrag, onTap, getLabel }) {
     if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 4) drag.moved = true;
     if (!drag.moved) return;
     const before = target;
-    target = Math.min(rvArmAngle(1), Math.max(RV_GEO.restAngle, drag.from + pointerAngle(e)));
-    onDrag(target - before, onRecord(target));
+    const wanted = drag.from + pointerAngle(e);
+    const [rest, end] = [RV_GEO.restAngle, rvArmAngle(1)];
+    drag.skip = wanted > end + RV_SKIP.next ? "next" : wanted < rest - RV_SKIP.back ? "back" : null;
+    const free = Math.min(end, Math.max(rest, wanted));
+    target = free + Math.min(RV_SKIP.next + 2, Math.max(-RV_SKIP.back - 2, wanted - free)) * RV_SKIP_GIVE;
+    // Only the grooves turn the record: beside it, and lifted over the label, the needle touches nothing
+    const groove = (a) => Math.min(end, Math.max(rvArmAngle(0), a));
+    onDrag(groove(target) - groove(before), drag.skip ? null : onRecord(target));
     const a = (target * Math.PI) / 180;
     label.hidden = false;
-    label.textContent = getLabel(onRecord(target));
-    label.style.left = `${pivot.x - Math.sin(a) * L}%`;
+    label.textContent = getLabel(onRecord(target), drag.skip);
+    label.hidden = !label.textContent;
+    label.style.left = `min(${pivot.x - Math.sin(a) * L}%, 100% - var(--rv-edge, 34px))`;
     label.style.top = `${pivot.y + Math.cos(a) * L}%`;
     wake();
   });
@@ -1441,7 +1459,6 @@ async function rvLoadFirst(urls) {
  */
 const RV_GROW = 1.35;
 const RV_GROW_BOTH = 1.15;
-const RV_STRETCH = 1.3; // a photo is enlarged at most this much, but never drawn smaller than Spotify's cover
 const RV_BOTH_SHIFT = 0.66; // how far the record is out of its sleeve, as a share of its width
 
 /* How far the arm on its rest reaches past the record's right edge, as a share of its width */
@@ -1472,7 +1489,8 @@ function rvCreditSpot(box, root, width, height, inPanel) {
   return free(right, down, 2) || free(left, down, 2) || free(right, up, 2) || free(left, up, 2);
 }
 
-function rvFreeBox(img, root, host, both, arm, inPanel, px = Infinity) {
+/* mid: where the middle should be, if not the cover's. Every record gets the same size, whatever its photo's. */
+function rvFreeBox(img, root, host, both, arm, inPanel, mid) {
   const cover = img.getBoundingClientRect();
   const wide = (both ? 1 + RV_BOTH_SHIFT : 1);
   const reach = arm ? RV_ARM_REACH : 0;
@@ -1491,7 +1509,7 @@ function rvFreeBox(img, root, host, both, arm, inPanel, px = Infinity) {
   // Hidden controls count too, so the record keeps its size when they come and go.
   const others = [];
   for (const el of root.querySelectorAll("*")) {
-    if (host.contains(el) || el.contains(host) || el.closest(".rv-bg, .rv-credit")) continue;
+    if (host.contains(el) || el.contains(host) || el.closest(".rv-bg, .rv-credit, [data-rv-hush]")) continue;
     const text = [...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim());
     const sticky = getComputedStyle(el).position === "sticky"; // a header the record would slide under
     if (!sticky && !text && !el.matches("img, video, button, svg, input")) continue;
@@ -1507,13 +1525,12 @@ function rvFreeBox(img, root, host, both, arm, inPanel, px = Infinity) {
   // The playback bar, which themes may float over the page
   for (const el of document.querySelectorAll('[data-testid="now-playing-bar"], [data-testid="now-playing-widget"]')) {
     const r = el.getBoundingClientRect();
-    if (r.width && !root.contains(el) && !el.contains(root) && !hits(cover, r, -1)) others.push(r);
+    if (r.width && !el.closest("[data-rv-hush]") && !root.contains(el) && !el.contains(root) && !hits(cover, r, -1)) others.push(r);
   }
   const cx = cover.left + cover.width / 2;
-  const cy = cover.top + cover.height / 2;
+  const cy = mid ?? cover.top + cover.height / 2;
   const drift = cover.height * 0.25;
-  const sharp = Math.max(1, (px * RV_STRETCH) / devicePixelRatio / cover.height);
-  for (let k = Math.min(sharp, both ? RV_GROW_BOTH : RV_GROW); k * wide > 0.6; k -= 0.02) {
+  for (let k = both ? RV_GROW_BOTH : RV_GROW; k * wide > 0.6; k -= 0.02) {
     const height = cover.height * k;
     const width = height * (wide + reach);
     // The record keeps the cover's middle line, unless the arm needs a little of the room on its left.
@@ -1647,8 +1664,27 @@ img[data-rv-cover] { opacity: 0 !important; }
 .rv-more { position: absolute; left: var(--rv-side, 0); top: 0; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%;
   display: grid; place-items: center; background: rgb(0 0 0 / .55); color: #fff; cursor: pointer;
   pointer-events: auto; opacity: 0; transition: opacity .15s; }
-[data-rv-host]:hover .rv-overlay:not(.rv-idle) .rv-more, .rv-more:focus-visible, .rv-more[aria-expanded="true"] { opacity: 1; }
+[data-rv-host]:hover .rv-overlay:not(.rv-idle) .rv-more, .rv-overlay.rv-near:not(.rv-idle) .rv-more, .rv-more:focus-visible, .rv-more[aria-expanded="true"] { opacity: 1; }
 .rv-more:hover { background: rgb(0 0 0 / .8); }
+.rv-full:has(> .rv-held) { overflow: visible; } /* the arm can be pushed further out than the record's layer */
+.rv-full { --rv-edge: -200px; }
+.rv-bars { top: 40px; }
+.rv-bars:not(.rv-can) { display: none; }
+.rv-turning > .rv-more, .rv-overlay:has(> .rv-held) > .rv-more { opacity: 0 !important; }
+
+/* Full screen with only the record, the song and the album. Spotify's bars are hidden, not removed, and the picture takes their room. */
+[data-rv-hush], [data-rv-hush] * { visibility: hidden !important; pointer-events: none !important; }
+[data-rv-calm] { transition: none !important; }
+[data-rv-still] { overflow: hidden !important; }
+/* No scrollbar either, whether it is Spotify's own or the browser's, and whichever part of the page it belongs to */
+[data-rv-bare] .os-scrollbar { visibility: hidden !important; }
+[data-rv-bare] :not(.rv-menu, .rv-menu *)::-webkit-scrollbar { display: none !important; }
+[data-rv-stage] { position: fixed !important; margin: 0 !important; max-width: none !important; max-height: none !important; outline: none !important; z-index: 100 !important;
+  left: var(--rv-left, 0) !important; top: var(--rv-top, 0) !important; right: auto !important; bottom: auto !important; width: 100vw !important; height: 100vh !important; transition: none !important; }
+.rv-title { position: absolute; z-index: 2; left: 32px; bottom: 28px; pointer-events: none; color: #fff; text-align: left; animation: rv-in .4s ease both; }
+.rv-title * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rv-title b { display: block; font-size: 24px; line-height: 32px; font-weight: 700; }
+.rv-title span { display: block; font-size: 16px; line-height: 24px; opacity: .75; }
 
 .rv-menu { position: fixed; z-index: 10000; width: 248px; padding: 4px; border-radius: 4px; box-sizing: border-box;
   background: #282828; color: #eaeaea; box-shadow: 0 16px 24px rgb(0 0 0 / .3), 0 6px 8px rgb(0 0 0 / .2);
@@ -1668,6 +1704,10 @@ img[data-rv-cover] { opacity: 0 !important; }
 .rv-menu .rv-styles button { flex-direction: column; justify-content: flex-start; gap: 6px; padding: 6px 2px; font-size: 11px; line-height: 14px; text-align: center; border-radius: 4px; }
 .rv-styles img { width: 60px; height: 60px; border-radius: 50%; }
 .rv-menu .rv-styles button[aria-checked="true"] { background: rgb(255 255 255 / .16); }
+.rv-menu:has(.rv-records) { width: 356px; max-height: calc(100vh - 16px); overflow-y: auto; }
+.rv-records .rv-styles img { width: 96px; height: 96px; object-fit: cover; }
+.rv-records .rv-styles button { overflow-wrap: anywhere; }
+.rv-records p[hidden] { display: none; }
 .rv-colors { display: flex; justify-content: center; gap: 12px; padding: 12px 0 4px; }
 .rv-menu .rv-colors button { width: 26px; height: 26px; padding: 0; border-radius: 50%; box-shadow: 0 0 0 1px rgb(255 255 255 / .3); }
 .rv-menu .rv-colors button[aria-checked="true"], .rv-menu .rv-colors button:focus-visible { box-shadow: 0 0 0 2px #282828, 0 0 0 4px #fff; }
@@ -1696,7 +1736,8 @@ img[data-rv-cover] { opacity: 0 !important; }
 .rv-bg { position: absolute; inset: 0; z-index: -1; overflow: hidden; border-radius: inherit; pointer-events: none; container-type: size; background: #0c0c0c; }
 [data-rv-tint="panel"] > .rv-bg { filter: brightness(.68); } /* small grey text here */
 .rv-bg::after { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent 55%, rgb(0 0 0 / .35)); }
-.rv-bg div { position: absolute; inset: 0; animation: rv-in 1.2s ease both; }
+.rv-bg div { position: absolute; inset: 0; }
+.rv-bg .rv-new { animation: rv-in 1.2s ease both; } /* over the last one, and not again when the view changes */
 .rv-bg canvas { position: absolute; left: 50%; top: 50%; width: 150cqmax; height: 150cqmax; margin: -75cqmax 0 0 -75cqmax; animation: rv-drift 38s ease-in-out infinite alternate; }
 .rv-bg canvas + canvas { opacity: .22; animation-duration: 53s; animation-direction: alternate-reverse; }
 .rv-bg:not(.rv-playing) canvas { animation-play-state: paused; }
@@ -1717,6 +1758,8 @@ function createRealVinylUI(engine) {
   const ARM_LOOKS = ["silver", "graphite", "off"];
   let armLook = ARM_LOOKS.includes(store.get("arm")) ? store.get("arm") : "silver";
   let vinylOn = store.get("vinyl") !== "off";
+  let cleanOn = store.get("clean") !== "off"; // full screen without Spotify's bars
+  let peeking = false; // the bars are back for now, until full screen is left
   let mounted = null; // { surface, root, img, host, frames }
   let both = store.get("view") === "both"; // the record together with its cover
   let held = null; // where the arm was dropped, until Spotify catches up
@@ -1765,15 +1808,24 @@ function createRealVinylUI(engine) {
     return Math.round(Math.max(0, Math.min(progress * duration, duration - 2000)));
   };
   let lifted = null;
+  const skipSong = (way) => {
+    const player = Spicetify.Player;
+    // The arm waits on its rest until the other song plays
+    held = null;
+    // A few seconds into a song Spotify's own button only starts it again, so this goes to the start first
+    if (way === "back") player.seek(0), setTimeout(() => player.back(), 350);
+    else player.next();
+    setTimeout(() => { if (!player.isPlaying()) player.play(); }, 1200);
+  };
   const tonearm = rvCreateTonearm({
     // Lifted off the record, so it is silent until the arm is let go
     onDrag(degrees, progress) {
       const player = Spicetify.Player;
       if (!lifted) {
         lifted = { wasPlaying: player.isPlaying(), start: player.getProgress() };
-        if (lifted.wasPlaying) player.pause();
+        if (lifted.wasPlaying) engine.expect(false), player.pause();
       }
-      engine.push(degrees * RV_ARM_SPIN);
+      if (degrees) engine.push(degrees * RV_ARM_SPIN);
       if (progress !== null) showPosition(armTime(progress));
     },
     // As with a tap on Spotify's own button. The arm lifts and swings back by itself.
@@ -1786,8 +1838,8 @@ function createRealVinylUI(engine) {
       play ? player.play() : player.pause();
       tick();
     },
-    getLabel: (progress) => (progress === null ? "Pause" : clock(progress * Spicetify.Player.getDuration())),
-    onDrop(progress, cancelled) {
+    getLabel: (progress, skip) => (skip ? { next: "Next song", back: "Previous song" }[skip] : progress === null ? (lifted?.wasPlaying ? "Pause" : "") : clock(progress * Spicetify.Player.getDuration())),
+    onDrop(progress, cancelled, skip) {
       const player = Spicetify.Player;
       const { wasPlaying, start } = lifted;
       const moved = stopShowing();
@@ -1797,6 +1849,7 @@ function createRealVinylUI(engine) {
         if (wasPlaying) player.play();
         return;
       }
+      if (skip) return skipSong(skip);
       held = { progress, until: performance.now() + 1500 };
       if (progress === null) return void (moved && player.seek(start));
       player.seek(armTime(progress));
@@ -1817,9 +1870,14 @@ function createRealVinylUI(engine) {
   more.setAttribute("aria-expanded", "false");
   more.innerHTML =
     '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="8" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="13" cy="8" r="1.5"/></svg>';
-  overlay.append(record, sleeve, tonearm.element, credit, more);
+  const bars = document.createElement("button");
+  bars.className = "rv-more rv-bars";
+  bars.type = "button";
+  bars.innerHTML =
+    '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.5"/><path d="M2 5.75h12M2 10.25h12"/></svg>';
+  overlay.append(record, sleeve, tonearm.element, credit, more, bars);
   // The cover underneath is often a link; the add-on's own controls are not.
-  for (const el of [more, credit, record, sleeve, tonearm.grip]) for (const type of ["click", "mousedown", "pointerdown", "dblclick", "dragstart"]) {
+  for (const el of [more, bars, credit, record, sleeve, tonearm.grip]) for (const type of ["click", "mousedown", "pointerdown", "dblclick", "dragstart"]) {
     el.addEventListener(type, (e) => {
       e.stopPropagation();
       if (el !== credit && type !== "pointerdown") e.preventDefault();
@@ -1922,6 +1980,110 @@ function createRealVinylUI(engine) {
     menu ? closeMenu() : openMenu(more);
   });
 
+  /* ---- full screen without Spotify's bars ---- */
+  const title = document.createElement("div");
+  title.className = "rv-title";
+  title.append(document.createElement("b"), document.createElement("span"));
+  let bare = null; // { root, hushed, still }
+  const OURS = ".rv-bg, .rv-credit, .rv-title, .rv-overlay, .rv-menu, script, style, link";
+  /* What Spotify shows along the top and the bottom, beside the cover's own part of the page. Lyrics are taller, so they stay. */
+  function hushBars() {
+    const hush = (el, depth) => {
+      if (el.matches(OURS) || bare.hushed.has(el)) return;
+      const r = el.getBoundingClientRect();
+      const low = r.height < innerHeight * 0.3;
+      if (/lyric/i.test(`${el.dataset.testid} ${el.getAttribute("class")}`)) return;
+      // The page goes on below the cover, with music videos for example. That can be of any height, and out of view until the picture grows.
+      const below = r.top >= innerHeight * 0.78 && (r.top < innerHeight || mounted.root.contains(el));
+      const bar = low && r.bottom > 0 && r.bottom <= innerHeight * 0.2;
+      if (r.width && r.height && (below || bar || el.matches(".os-scrollbar"))) {
+        bare.hushed.add(el);
+        el.setAttribute("data-rv-hush", "");
+      } else if (depth && (!low || !r.width || !r.height) && !/auto|scroll/.test(getComputedStyle(el).overflowY)) for (const c of el.children) hush(c, depth - 1);
+    };
+    for (let el = mounted.host; el.parentElement && el.parentElement !== document.body; el = el.parentElement)
+      for (const other of el.parentElement.children) if (other !== el) hush(other, 5);
+    // Nothing is left to scroll to
+    for (let el = mounted.host; el !== mounted.root.parentElement; el = el.parentElement)
+      if (!bare.still.has(el) && el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY)) {
+        bare.still.add(el);
+        el.scrollTop = 0;
+        el.setAttribute("data-rv-still", "");
+      }
+  }
+  function showBars() {
+    if (!bare) return;
+    document.documentElement.removeAttribute("data-rv-bare");
+    for (const el of bare.hushed) el.removeAttribute("data-rv-hush");
+    for (const el of bare.still) el.removeAttribute("data-rv-still");
+    // Spotify slides its page to a new margin, which would show its search bar for a moment
+    const { root } = bare;
+    root.setAttribute("data-rv-calm", "");
+    root.removeAttribute("data-rv-stage");
+    setTimeout(() => root.removeAttribute("data-rv-calm"), 100);
+    for (const name of ["--rv-left", "--rv-top"]) bare.root.style.removeProperty(name);
+    title.remove();
+    bare = null;
+  }
+  // Lyrics take the cover away too, so what counts is whether full screen is still open
+  const forgetPeek = () => {
+    if (peeking && !holding && !RV_SURFACES[0].find()) peeking = false;
+  };
+  function applyClean() {
+    const full = mounted?.surface === "fullscreen";
+    if (!full) forgetPeek();
+    if (holding) return;
+    overlay.classList.toggle("rv-full", full);
+    bars.classList.toggle("rv-can", full && cleanOn);
+    if (!full || !cleanOn || peeking) showBars();
+    else {
+      const { root } = mounted;
+      if (bare?.root !== root) {
+        showBars();
+        bare = { root, hushed: new Set(), still: new Set() };
+        hushBars(); // where they are now, before the picture grows over them
+        root.setAttribute("data-rv-stage", "");
+        document.documentElement.setAttribute("data-rv-bare", "");
+        // From the corner of the window, also where a parent moves what is fixed
+        const r = root.getBoundingClientRect();
+        root.style.setProperty("--rv-left", `${-r.left}px`);
+        root.style.setProperty("--rv-top", `${-r.top}px`);
+      }
+      hushBars();
+      if (title.parentElement !== root) root.append(title);
+      const item = Spicetify.Player.data?.item || Spicetify.Player.data?.track;
+      const [name, album] = [item?.metadata?.title || item?.name || "", item?.metadata?.album_title || item?.album?.name || ""];
+      if (title.firstChild.textContent !== name) title.firstChild.textContent = name;
+      if (title.lastChild.textContent !== album) title.lastChild.textContent = album;
+      // Beside the record, or below it where there is more room
+      const c = mounted.img.getBoundingClientRect();
+      title.style.maxWidth = `${Math.max(c.left - 32 - c.width * 0.18, 180)}px`;
+    }
+    const label = bare ? "Show Spotify's controls (Esc)" : "Hide Spotify's controls";
+    if (bars.title !== label) bars.title = label, bars.setAttribute("aria-label", label);
+  }
+  function peek(on) {
+    peeking = on;
+    applyClean();
+    place(true);
+  }
+  bars.addEventListener("click", () => peek(!peeking));
+  // The first Esc brings Spotify's bars back, the next one leaves full screen as always
+  let swallowUp = false;
+  addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !bare || menu || !mounted || e.repeat) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    swallowUp = true;
+    peek(true);
+  }, true);
+  addEventListener("keyup", (e) => {
+    if (e.key !== "Escape" || !swallowUp) return;
+    swallowUp = false;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
+
   const filePicker = document.createElement("input");
   filePicker.type = "file";
   filePicker.accept = "image/*";
@@ -1933,7 +2095,16 @@ function createRealVinylUI(engine) {
 
   // Spotify's full screen clears its controls when the mouse rests, so the button goes too.
   let idleTimer = 0;
-  document.addEventListener("mousemove", () => {
+  // The buttons show as soon as the mouse comes close, and stay on its way there from the record, across the empty corner
+  const nearButtons = (e) => {
+    if (!mounted || holding) return false;
+    const r = more.getBoundingClientRect();
+    const tall = (bars.classList.contains("rv-can") ? bars.getBoundingClientRect().bottom : r.bottom) - r.top;
+    const reach = Math.min(160, Math.max(40, overlay.offsetHeight * 0.2));
+    return Math.hypot(Math.max(r.left - e.clientX, 0, e.clientX - r.right), Math.max(r.top - e.clientY, 0, e.clientY - r.top - tall)) < reach;
+  };
+  document.addEventListener("mousemove", (e) => {
+    overlay.classList.toggle("rv-near", nearButtons(e));
     overlay.classList.remove("rv-idle");
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => overlay.classList.add("rv-idle"), 2500);
@@ -1967,6 +2138,33 @@ function createRealVinylUI(engine) {
   let smoothTimer = 0;
   let holding = null; // while Spotify changes its cover, see holdStill
   let lastBox = null; // where the record was last on screen
+  let moving = false; // Spotify is still sliding its cover in
+  let placedAt = ""; // where the cover was when the record was placed
+  const spots = new Map(); // where the record sits on the cover, per view, in cover widths
+  const coverAt = () => {
+    const r = mounted.img.getBoundingClientRect();
+    return [r.left, r.top, r.width].map(Math.round).join();
+  };
+  // Follows the cover until it has come to rest inside the view
+  function settle() {
+    const { img, root } = mounted;
+    const until = performance.now() + 4000;
+    let at = "";
+    let still = 0;
+    moving = true;
+    const look = () => {
+      if (!moving || mounted?.img !== img || holding) return void (moving = false);
+      const now = coverAt();
+      const [r, v] = [img, root].map((el) => el.getBoundingClientRect());
+      const inside = r.left >= v.left - 1 && r.right <= v.right + 1;
+      still = now === at && inside ? still + 1 : 0;
+      at = now;
+      if (still < 8 && performance.now() < until) return void requestAnimationFrame(look);
+      moving = false;
+      guarded(() => (applyClean(), place()));
+    };
+    requestAnimationFrame(look);
+  }
   function place(smooth) {
     if (!mounted || holding) return;
     const { img, host, root } = mounted;
@@ -1974,7 +2172,14 @@ function createRealVinylUI(engine) {
     const b = host.getBoundingClientRect();
     if (!a.width) return;
     const shown = engine.getState().source !== "none";
-    const box = shown ? rvFreeBox(img, root, host, both, armLook !== "off", mounted.surface === "panel", engine.getState().px) : a;
+    // While Spotify slides or grows the cover into place there is no telling how much room it will have. The record then keeps
+    // the place on the cover that it had before.
+    const key = [mounted.surface, both, !!bare, armLook === "off", img.offsetWidth, innerWidth, innerHeight].join();
+    const known = moving && spots.get(key);
+    const at = (s) => ({ left: a.left + s.x * a.width, top: a.top + s.y * a.width, width: s.w * a.width, height: s.h * a.width, side: s.side * a.width });
+    const box = known ? { ...at(known), right: a.left + (known.x + known.w) * a.width, bottom: a.top + (known.y + known.h) * a.width } : shown ? rvFreeBox(img, root, host, both, armLook !== "off", mounted.surface === "panel", bare ? innerHeight / 2 : undefined) : a;
+    if (shown && !moving) spots.set(key, { x: (box.left - a.left) / a.width, y: (box.top - a.top) / a.width, w: box.width / a.width, h: box.height / a.width, side: (box.side || 0) / a.width });
+    placedAt = coverAt();
     const side = box.side || 0; // room for the shadow; what is past it is cut off, or the panel would scroll sideways
     if (smooth === true) {
       overlay.classList.add("rv-smooth");
@@ -1994,18 +2199,20 @@ function createRealVinylUI(engine) {
     overlay.style.setProperty("--rv-s", `${box.height * k}px`);
     overlay.style.setProperty("--rv-side", `${side * k}px`);
     overlay.style.setProperty("--rv-x", `${(side + (both && shown ? box.height * RV_BOTH_SHIFT : 0)) * k}px`);
-    placeCredit(box, k);
+    placeCredit(box, k, known?.credit);
+    if (!moving && spots.has(key)) spots.get(key).credit = [credit.style.left, credit.style.top];
     if (shown) engine.fit(box.height * k);
     const art = img.currentSrc || img.src;
     if (sleeve.src !== art) sleeve.src = art;
     record.setAttribute("aria-label", both ? "Show only the record" : "Show the record with its album cover");
   }
   // In the panel the line scrolls with the record. In full screen it is on the screen itself, as the record's layer ends beside it.
-  function placeCredit(box, k) {
+  function placeCredit(box, k, before) {
     const inPanel = mounted.surface === "panel";
     const parent = inPanel ? overlay : mounted.root;
     if (credit.parentElement !== parent) parent.append(credit);
     if (credit.style.display === "none") return;
+    if (before) return void ([credit.style.left, credit.style.top] = before);
     const size = credit.getBoundingClientRect();
     const spot = (box.others && rvCreditSpot(box, mounted.root, size.width, size.height, inPanel)) || { left: box.right - size.width, top: box.bottom + 4 };
     const from = (credit.offsetParent || parent).getBoundingClientRect();
@@ -2019,12 +2226,17 @@ function createRealVinylUI(engine) {
     placeTimer = setTimeout(() => {
       if (holding) return;
       for (let el = mounted?.host; el; el = el === mounted.root ? null : el.parentElement) if (el.scrollTop > 2) return;
+      applyClean();
       place();
       if (undoTint) clearWashes();
     }, 120);
   };
   const resizes = new ResizeObserver(() => { place(); placeSoon(); });
   addEventListener("resize", placeSoon);
+  // Moving the cover changes nothing that the watchers see
+  for (const type of ["transitionend", "animationend"]) document.addEventListener(type, (e) => {
+    if (mounted && !holding && !moving && e.target.contains?.(mounted.img) && coverAt() !== placedAt) placeSoon();
+  }, true);
 
   // Only a real record hides the cover. Without one the overlay holds just the options button.
   function dress(on) {
@@ -2044,7 +2256,7 @@ function createRealVinylUI(engine) {
     mounted.host.removeAttribute("data-rv-host");
     if (mounted.madeRelative) mounted.host.style.position = "";
     dress(false);
-    if (next?.root !== mounted.root) showTint(false);
+    if (next?.root !== mounted.root) showTint(false), showBars();
     mounted = null;
   }
 
@@ -2061,7 +2273,10 @@ function createRealVinylUI(engine) {
     host.setAttribute("data-rv-host", "");
     dress(engine.getState().source !== "none");
     host.append(overlay);
+    moving = true;
+    applyClean();
     place();
+    settle();
     resizes.observe(img);
     resizes.observe(root);
     engine.onShown();
@@ -2069,7 +2284,7 @@ function createRealVinylUI(engine) {
 
   /* When the next song starts, Spotify takes its cover away and brings in a new one, even on the
    * same album. Meanwhile the record stays where it is, on the surface itself. */
-  const isOpen = () => mounted.root.isConnected && [...mounted.root.children].some((el) => el !== overlay && el !== backdrop);
+  const isOpen = () => mounted.root.isConnected && [...mounted.root.children].some((el) => ![overlay, backdrop, title, credit].includes(el));
   const noteBox = () => {
     // Without Spotify's cover the space around it has already collapsed
     if (mounted && !holding && overlay.isConnected && mounted.img.isConnected && mounted.img.offsetWidth) lastBox = overlay.getBoundingClientRect();
@@ -2091,6 +2306,22 @@ function createRealVinylUI(engine) {
     overlay.style.top = `${parseFloat(overlay.style.top) + lastBox.top - b.top}px`;
     requestAnimationFrame(() => guarded(watchChange));
   }
+  /* Whether Spotify shows something else in the cover's place, such as the lyrics, a video or the queue. Then the record has to go
+   * at once. Only in full screen: in the panel the text moves up while the cover is changed. */
+  function otherView() {
+    if (mounted.surface !== "fullscreen") return false;
+    const b = lastBox || overlay.getBoundingClientRect();
+    let lines = 0;
+    for (const el of mounted.root.querySelectorAll("*")) {
+      if (el.closest(`${OURS}, [data-rv-hush]`)) continue;
+      const text = [...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim());
+      if (!text && el.tagName !== "VIDEO") continue;
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height || r.left > b.right || r.right < b.left || r.top > b.bottom - b.height * 0.1 || r.bottom < b.top + b.height * 0.1 || !el.checkVisibility({ visibilityProperty: true })) continue;
+      if (!text ? r.height > b.height * 0.5 : ++lines >= 3) return true;
+    }
+    return false;
+  }
   const veil = (img) => {
     if (!holding.veiled.has(img)) holding.veiled.add(img), img.setAttribute("data-rv-cover", "");
   };
@@ -2101,7 +2332,7 @@ function createRealVinylUI(engine) {
     const now = performance.now();
     const track = rvCurrentTrack();
     const found = track && rvFindCover(track);
-    if (now > h.until || !isOpen()) {
+    if (now > h.until || !isOpen() || (!found && otherView())) {
       unmount(found);
       return sync();
     }
@@ -2127,7 +2358,7 @@ function createRealVinylUI(engine) {
     const track = rvCurrentTrack();
     const found = track && rvFindCover(track);
     const same = found && mounted && found.img === mounted.img && overlay.parentElement === mounted.host && mounted.img.parentElement === mounted.host;
-    if (mounted && !same && (!found || found.root === mounted.root)) {
+    if (mounted && !same && (!found || found.root === mounted.root) && (found || !otherView())) {
       holdStill(400);
       if (holding) return;
     }
@@ -2162,8 +2393,9 @@ function createRealVinylUI(engine) {
   let elsewhereTimer = 0;
   const concerns = (list) => {
     let other = false;
+    const full = RV_SURFACES[0].find();
     for (const { target } of list) {
-      if (mounted?.root.contains(target)) return true;
+      if (mounted?.root.contains(target) || full?.contains(target)) return true;
       other ||= !target.closest?.(ELSEWHERE);
     }
     if (!other) return false;
@@ -2178,7 +2410,7 @@ function createRealVinylUI(engine) {
     return false;
   };
   const watcher = new MutationObserver((list) => {
-    if (list.some((m) => !overlay.contains(m.target) && !menu?.contains(m.target) && !backdrop.contains(m.target) && !setup?.contains(m.target)) && (holding || concerns(list))) {
+    if (list.some((m) => !overlay.contains(m.target) && !menu?.contains(m.target) && !backdrop.contains(m.target) && !title.contains(m.target) && !setup?.contains(m.target)) && (holding || concerns(list))) {
       const track = holding && rvCurrentTrack();
       const found = track && rvFindCover(track);
       if (found && engine.getState().source !== "none") veil(found.img); // at once, so the cover never shows
@@ -2219,7 +2451,11 @@ function createRealVinylUI(engine) {
   }
   // Spotify may paint its color after the song changed, without anything a watcher sees
   setInterval(() => {
-    if (undoTint && mounted && !holding && !document.hidden) clearWashes();
+    forgetPeek();
+    if (!mounted || holding || document.hidden) return;
+    if (undoTint) clearWashes();
+    if (bare) hushBars();
+    if (!moving && coverAt() !== placedAt) place();
   }, 1500);
   function showTint(on) {
     if (!on) {
@@ -2276,6 +2512,7 @@ function createRealVinylUI(engine) {
         ctx.setTransform(-1, 0, 0, 1, second.width, 0);
         ctx.drawImage(made.canvas, 0, 0);
         const layer = document.createElement("div");
+        if (old.length) layer.className = "rv-new", setTimeout(() => (layer.className = ""), 1300);
         layer.append(made.canvas, second);
         backdrop.append(layer);
         document.documentElement.style.setProperty("--rv-head", made.average);
@@ -2356,7 +2593,7 @@ function createRealVinylUI(engine) {
     if (state.source === "made" && state.real) item(state.black ? "Show the real black record" : "Show the real record", () => engine.showReal());
     if (["discogs", "archive"].includes(state.source)) item("Show a made-up record", () => engine.showDesign());
     if (state.source === "made") item("Change the design", showDesigns, { keepOpen: true });
-    else item("Try another photo", () => engine.tryAnotherPhoto(), { disabled: !state.canTryAnother });
+    if (state.canTryAnother || state.searching) item("Try another photo", showRecords, { keepOpen: true });
     line();
     item("Vinyl crackle", (on) => engine.setCrackle(on), { checked: !!state.crackle });
     item("Tonearm", () => {
@@ -2370,6 +2607,11 @@ function createRealVinylUI(engine) {
       store.set(TINT_KEY, on ? "on" : "off");
       sync();
     }, { checked: tintOn });
+    item("Clean full screen", (on) => {
+      cleanOn = on;
+      store.set("clean", on ? "on" : "off");
+      peek(false);
+    }, { checked: cleanOn });
     line();
     }
     item("Discogs token", showToken, { keepOpen: true });
@@ -2416,6 +2658,50 @@ function createRealVinylUI(engine) {
       all[(all.indexOf(document.activeElement) + step + all.length) % all.length]?.focus();
     });
     if (startAtToken) showToken();
+
+    // All the real records of the album that were found. More can still come in while this is open.
+    function showRecords() {
+      const panel = document.createElement("div");
+      const grid = document.createElement("div");
+      const wait = document.createElement("p");
+      panel.className = "rv-designs rv-records";
+      grid.className = "rv-styles";
+      wait.textContent = "Looking for more records…";
+      wait.setAttribute("role", "status");
+      panel.append(grid, wait);
+      menu.replaceChildren(panel);
+      const mine = menu;
+      const tiles = new Map(); // record -> its button
+      const fill = () => {
+        const { records, now, searching } = engine.getRecords();
+        for (const [key, b] of tiles) if (!records.some((r) => r.key === key)) b.remove(), tiles.delete(key);
+        for (const r of records) {
+          if (tiles.has(r.key)) continue;
+          const b = document.createElement("button");
+          b.type = "button";
+          b.setAttribute("role", "menuitemradio");
+          const img = new Image();
+          img.decoding = "async";
+          img.alt = "";
+          img.src = r.url;
+          b.title = r.name;
+          b.append(img, r.name);
+          b.addEventListener("click", () => {
+            engine.showRecord(r.key);
+            fill();
+          });
+          tiles.set(r.key, b);
+          grid.append(b);
+        }
+        for (const [key, b] of tiles) b.setAttribute("aria-checked", String(key === now));
+        wait.textContent = searching ? "Looking for more records…" : records.length > 1 ? "" : "No other record was found.";
+        wait.hidden = !wait.textContent;
+        position();
+      };
+      fill();
+      (tiles.get(engine.getRecords().now) || grid.firstChild)?.focus({ preventScroll: true });
+      const timer = setInterval(() => (menu === mine && panel.isConnected ? fill() : clearInterval(timer)), 400);
+    }
 
     // The styles for a makeshift record as small records, and the cover's colors for its vinyl
     function showDesigns() {
@@ -2588,6 +2874,7 @@ function createRealVinylUI(engine) {
     credit.style.display = discogs ? "" : "none";
     credit.href = discogsUrl || "https://www.discogs.com/";
     place();
+    applyClean();
     applyTint();
     showSetup();
   }
@@ -2653,7 +2940,7 @@ function createRealVinylUI(engine) {
     getSearch: () => `${lastLog?.of || "-"}: ${lastLog && summary(lastLog) || "nothing new looked up"}${[...(lastLog?.looked || [])].map(([id, r]) => `\n  ${id} [${r.format.slice(0, 70)}] ${r.all} photos: ${r.photos.join(", ") || "none looks like a record"}`).join("")}\n  shown: ${choices[pick]?.from?.join(" photo ") || choices[pick]?.made || "-"}`,
     getState: () => { const c = choices[pick], real = choices.find(o => !o.made); return {
       source: c?.url ? (c.own ? "own" : c.made ? "made" : c.archive ? "archive" : "discogs") : "none", discogsUrl: discogsLink(c), note: c?.made ? (real ? `A real record was found${real.wrong ? ", but only with a picture that isn't the cover's" : real.dark ? " in black" : ", but in colors that don't match the cover"}. This one is a made-up design from the cover.` : "This record is a made-up design from the album cover. " + nothing()) : c?.drawn ? "The label is a photo of the real one. The black vinyl around it is drawn, because no good photo of the whole record was found." : c ? "" : note,
-      canTryAnother: choices.filter(o => !o.made).length > (c?.made ? 0 : 1), black: !!real?.dark, real: !!real, px: c?.px, find: song && `https://www.google.com/search?${new URLSearchParams({ q: `${song.artist} ${clean(song.album)} vinyl record disc`, udm: 2, tbs: "isz:l" })}`, crackle: crackOn, hasToken: !!ls.get("token") }; },
+      canTryAnother: choices.filter(o => !o.made).length > (c?.made ? 0 : 1), searching: !!song && !c?.own && searches.has(song.id), black: !!real?.dark, real: !!real, px: c?.px, find: song && `https://www.google.com/search?${new URLSearchParams({ q: `${song.artist} ${clean(song.album)} vinyl record disc`, udm: 2, tbs: "isz:l" })}`, crackle: crackOn, hasToken: !!ls.get("token") }; },
     onShown: () => update(!song),
     // Switched off or on in the menu
     onSwitch: on => { if (on) { run(); update(true); } else { job++; song = null; for (const q of searches.values()) q.stop = true; searches.clear(); } },
@@ -2662,8 +2949,9 @@ function createRealVinylUI(engine) {
     // From the made-up record straight to the real one, and back
     showReal: () => { const n = choices.findIndex(o => !o.made); if (n >= 0) { pick = n; choose(); } },
     showDesign: async () => { await save("mine2:" + song.id, "design"); update(true); },
-    // The next real photo. Made-up designs have their own picker.
-    tryAnotherPhoto: () => { const real = choices.filter(o => !o.made); if (!real.length) return; pick = choices.indexOf(real[(real.indexOf(choices[pick]) + 1) % real.length]); choose(); },
+    // The real records that were found so far. Made-up designs have their own picker.
+    getRecords: () => ({ records: choices.filter(o => !o.made && !o.own).map(o => ({ key: o.from + "", url: o.url, name: o.name || (o.dark ? "Black" : "Other pressing") })), now: choices[pick]?.from ? choices[pick].from + "" : "", searching: !!song && searches.has(song.id) }),
+    showRecord: key => { const n = choices.findIndex(o => o.from && o.from + "" === key); if (n >= 0 && n !== pick) { pick = n; choose(); } },
     getDesigns: () => designed && choices[pick]?.made ? { now: choices[pick].made, styles: STYLES, colors: designed.colors, small: designed.small } : null,
     setDesign: made => { if (wear(made)) choose(); },
     setCrackle: on => { crackOn = on; ls.set("crackle", on ? "1" : "0"); if (on) startCrackle(); },

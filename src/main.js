@@ -499,7 +499,7 @@
         // Vinyl in color can't be told from its label
         if (o.drawn && colored) { count("only the label"); seen.photos.push(`${m.n + 1} only the label`); return; } step("record found"); seen.photos.push(`${m.n + 1} ${o.drawn ? "LABEL ON BLACK" : o.dark ? "BLACK" : "OK"} ${o.px}px`); log.keep?.(file, `${id} ${m.n + 1} ${o.px}px`, 2);
         if (log.cover) suits(o, log.cover); if (o.wrong) seen.photos.push(`${m.n + 1} picture doesn't match the cover`);
-        got.push({ url: await asText(o.image), score: o.score + o.clear, px: o.px, dark: o.dark, label: o.label, drawn: o.drawn, off: o.off, wrong: o.wrong, rank, link: rel.uri, from: [id, m.n] });
+        got.push({ url: await asText(o.image), score: o.score + o.clear, px: o.px, dark: o.dark, label: o.label, drawn: o.drawn, off: o.off, wrong: o.wrong, rank, link: rel.uri, from: [id, m.n], name: (rel.formats || []).map(f => f.text).find(Boolean) || (picture === true ? "Picture disc" : "") });
         if (fine(o)) m === photos[i] ? enough() : setTimeout(enough, 2500); // not whichever loads first, or the choice would change from day to day
       } catch (e) { count(`failed: ${String(e?.message || e).slice(0, 60)}`); } }))]);
       const lead = got.find(o => o.from[1] === photos[i].n && fine(o)); if (lead) lead.score += 2;
@@ -551,7 +551,7 @@
       const few = () => i < colored.length && results.filter(r => r?.some(o => kind(o) === 0 && o.px >= SHARP)).length < CHOICES;
       if (first && !larger() && !few()) return;
       if (i >= colored.length + 4 && results.some(r => r?.some(o => !o.drawn))) { results[i] = []; if (!first && (first = best()) && alive()) onFirst([first]); return; } // the rest is only for albums without any
-      const photos = await photosOf(hits[i].id, i, () => alive() && (!first || i <= first.rank || larger() || few()), undefined, song.log); for (const o of photos) { o.flair = special; o.far = taste(textOf(hits[i]), cover) % 10; } results[i] = photos.sort(order);
+      const photos = await photosOf(hits[i].id, i, () => alive() && (!first || i <= first.rank || larger() || few()), undefined, song.log); for (const o of photos) { o.flair = special; o.far = taste(textOf(hits[i]), cover) % 10; } results[i] = photos.sort(order); song.more?.(photos);
       if (!first && (first = best()) && alive()) onFirst([first]);
       if (photos[0]) settleSoon(photos[0]);
     };
@@ -560,7 +560,7 @@
     clearTimeout(hurry);
     if (!alive()) return null;
     hits.some(r => lost.has(r.id)) ? unsure.add(song.id) : unsure.delete(song.id);
-    return first ? [first, ...results.flat().filter(o => o && o !== first).sort(order)].slice(0, 8) : [];
+    return first ? [first, ...results.flat().filter(o => o && o !== first).sort(order)].slice(0, MOST) : [];
   }
   // A larger photo of a record that is as special and about as close to the cover's colors. The first one gives way to it, once.
   const larger = (first, others) => others.filter(o => kind(o) === 0 && !!o.off <= !!first.off && (o.flair || 0) >= (first.flair || 0) && (o.far || 0) <= (first.far || 0) + 1 && size(o) > size(first) && o.px > first.px * 1.2).sort(order)[0];
@@ -594,7 +594,7 @@
           let file = `${base}mbid-${r.id}-${m.id}_thumb1200.jpg`; const photo = await download(file).catch(() => download(file = file.replace("_thumb1200", ""))); // older ones have no copy of that size
           const o = await inspect(photo, 20 + i, alive, look(r.disambiguation)); if (!o || (o.drawn && tint(r))) continue;
           suits(o, cover);
-          onPhoto({ ...await archived(o, 20 + i, file, look(r.disambiguation)), flair: tint(r) ? flair(r.disambiguation) : 0, far: tint(r) ? off(r) % 10 : 3 });
+          onPhoto({ ...await archived(o, 20 + i, file, look(r.disambiguation)), name: r.disambiguation || "", flair: tint(r) ? flair(r.disambiguation) : 0, far: tint(r) ? off(r) % 10 : 3 });
           if (!o.dark && !o.wrong && o.px > SHARP) return; // the other side looks the same
         }
       } catch {}
@@ -603,13 +603,14 @@
   // Asks both at once. Discogs goes first, because it knows the popular pressings. The archive steps in when
   // Discogs has no sharp photo in color, or nothing at all.
   const PATIENCE = 5000;
-  const CHOICES = 6; // so many pressings to choose from
+  const CHOICES = 6, MOST = 12; // so many pressings, and photos of them, to choose from
   async function search(song, alive, onFirst) {
     // Six hours later the photo has to be fetched again, but not looked for again: an album keeps its photo. One picked by hand comes first.
     const mine = await load("mine2:" + song.id), pick = Array.isArray(mine) ? mine : ls.get("token") && await load("pick10:" + song.id);
     // It is shown at once. The other records are looked for after that, for "Try another photo".
     const withOthers = async again => { onFirst(again); const others = await searchBoth(song, alive, () => {}).catch(() => []);
-      return others && [...again, ...others.filter(o => o.from[0] !== pick[0] || o.from[1] !== pick[1])].slice(0, 8); };
+      for (const o of again) o.name ||= others?.find(c => c.from[0] === pick[0] && c.from[1] === pick[1])?.name;
+      return others && [...again, ...others.filter(o => o.from[0] !== pick[0] || o.from[1] !== pick[1])].slice(0, MOST); };
     if (pick?.[0] === "archive") { try { const o = await inspect(await download(pick[1]), 0, alive, pick[2]); if (o) return withOthers([await archived(o, 0, ...pick.slice(1))]); } catch {} }
     else if (pick && ls.get("token")) {
       const again = await photosOf(pick[0], 0, alive, pick[1], song.log).catch(() => []);
@@ -624,7 +625,7 @@
     const good = o => o && kind(o) === 0 && !o.off && o.px >= SHARP;
     const show = o => { if (!first && o && alive()) { first = o; onFirst([o]); enough(); } };
     const art = coverColors(song.art).catch(() => []);
-    const archive = searchArchive(song, alive, art, o => { extra.push(o); if (waiting && good(o)) show(o); }).catch(() => {});
+    const archive = searchArchive(song, alive, art, o => { extra.push(o); song.more?.([o]); if (waiting && good(o)) show(o); }).catch(() => {});
     if (!waiting) {
       try { own = await searchDiscogs(song, alive, art, ([o]) => { if (good(o)) show(o); }) || []; } catch (e) { error = e; if (e.message === "badtoken") throw e; }
       waiting = true;
@@ -636,16 +637,16 @@
     if (!alive()) return null;
     await archive;
     const rest = [...own, ...extra].filter(o => o !== first).sort(order), top = first && larger(first, rest);
-    return first ? [...(top ? [top] : []), first, ...rest.filter(o => o !== top)].slice(0, 8) : [];
+    return first ? [...(top ? [top] : []), first, ...rest.filter(o => o !== top)].slice(0, MOST) : [];
   }
   // One search per album, shared by the song that plays and the look ahead
   const searches = new Map();
   // Nothing was found, but not everything answered: that is no reason to remember that there is no photo
   const doubtful = s => unanswered.has(s.id) || unsure.has(s.id);
-  const keptAs = id => (ls.get("token") ? "dg14:" : "ca14:") + id;
+  const keptAs = id => (ls.get("token") ? "dg15:" : "ca15:") + id;
   function lookUp(s) {
     let q = searches.get(s.id); if (q) return q;
-    s.log = newLog(); q = { stop: false, log: s.log }; searches.set(s.id, q);
+    s.log = newLog(); q = { stop: false, log: s.log, got: [], tell: null }; s.more = list => { q.got.push(...list); q.tell?.(); }; searches.set(s.id, q);
     q.first = new Promise(res => { q.all = search(s, () => !q.stop, res).then(list => { if (list && (list.length || !doubtful(s))) save(keptAs(s.id), { at: Date.now(), list }); return list; }).finally(() => { res(null); if (searches.get(s.id) === q) searches.delete(s.id); }); });
     q.all.catch(() => {});
     return q;
@@ -735,9 +736,15 @@
       const first = await q.first; found = true; q.log.step(first ? "shown" : "nothing found"); if (!alive()) return;
       const off = first && await offColor(s, first); if (!alive()) return;
       if (off) { await Promise.race([q.all.catch(() => {}), new Promise(r => setTimeout(r, 6000))]); if (!alive()) return; } // a better one may still turn up
-      if (first) { choices = first; pick = 0; shownAt = Date.now(); off ? await showMade(s, alive, first) : showChoice(); if (!alive()) return; }
-      const list = await q.all; if (!alive() || !list) return;
-      const now = choices[pick]?.url;
+      // Each further record can be picked as soon as it is found
+      const same = (a, b) => a.from + "" === b.from + "";
+      q.tell = () => { if (alive() && choices.some(o => !o.made)) choices = [...choices, ...q.got.filter((o, n) => !choices.some(c => !c.made && same(c, o)) && q.got.findIndex(g => same(g, o)) === n)]; };
+      if (first) { choices = first; pick = 0; shownAt = Date.now(); off ? await showMade(s, alive, first) : showChoice(); if (!alive()) return; q.tell(); }
+      const list = await q.all; q.tell = null; if (!alive() || !list) return;
+      const chosen = choices[pick], now = chosen?.url, byHand = Array.isArray(await load("mine2:" + s.id)); if (!alive()) return;
+      // One picked by hand meanwhile stays, also if it isn't among the best
+      if (byHand && chosen && !chosen.made && !list.some(c => c.url === now)) list.push(chosen);
+      if (byHand && chosen && !chosen.made) save(keptAs(s.id), { at: Date.now(), list, pick: list.findIndex(c => c.url === now) });
       if (await offColor(s, list)) { if (alive()) { shownAt = Date.now(); remember(s, list, q.log); await showMade(s, alive, list); lookAhead(); } return; } if (!alive()) return;
       choices = list; shownAt = Date.now(); remember(s, list, q.log); lookAhead();
       if (list.length) { pick = Math.max(0, pick && list.findIndex(c => c.url === now)); if (list[pick].url === now) text(); else showChoice(); }
@@ -816,7 +823,7 @@
     getSearch: () => `${lastLog?.of || "-"}: ${lastLog && summary(lastLog) || "nothing new looked up"}${[...(lastLog?.looked || [])].map(([id, r]) => `\n  ${id} [${r.format.slice(0, 70)}] ${r.all} photos: ${r.photos.join(", ") || "none looks like a record"}`).join("")}\n  shown: ${choices[pick]?.from?.join(" photo ") || choices[pick]?.made || "-"}`,
     getState: () => { const c = choices[pick], real = choices.find(o => !o.made); return {
       source: c?.url ? (c.own ? "own" : c.made ? "made" : c.archive ? "archive" : "discogs") : "none", discogsUrl: discogsLink(c), note: c?.made ? (real ? `A real record was found${real.wrong ? ", but only with a picture that isn't the cover's" : real.dark ? " in black" : ", but in colors that don't match the cover"}. This one is a made-up design from the cover.` : "This record is a made-up design from the album cover. " + nothing()) : c?.drawn ? "The label is a photo of the real one. The black vinyl around it is drawn, because no good photo of the whole record was found." : c ? "" : note,
-      canTryAnother: choices.filter(o => !o.made).length > (c?.made ? 0 : 1), black: !!real?.dark, real: !!real, px: c?.px, find: song && `https://www.google.com/search?${new URLSearchParams({ q: `${song.artist} ${clean(song.album)} vinyl record disc`, udm: 2, tbs: "isz:l" })}`, crackle: crackOn, hasToken: !!ls.get("token") }; },
+      canTryAnother: choices.filter(o => !o.made).length > (c?.made ? 0 : 1), searching: !!song && !c?.own && searches.has(song.id), black: !!real?.dark, real: !!real, px: c?.px, find: song && `https://www.google.com/search?${new URLSearchParams({ q: `${song.artist} ${clean(song.album)} vinyl record disc`, udm: 2, tbs: "isz:l" })}`, crackle: crackOn, hasToken: !!ls.get("token") }; },
     onShown: () => update(!song),
     // Switched off or on in the menu
     onSwitch: on => { if (on) { run(); update(true); } else { job++; song = null; for (const q of searches.values()) q.stop = true; searches.clear(); } },
@@ -825,8 +832,9 @@
     // From the made-up record straight to the real one, and back
     showReal: () => { const n = choices.findIndex(o => !o.made); if (n >= 0) { pick = n; choose(); } },
     showDesign: async () => { await save("mine2:" + song.id, "design"); update(true); },
-    // The next real photo. Made-up designs have their own picker.
-    tryAnotherPhoto: () => { const real = choices.filter(o => !o.made); if (!real.length) return; pick = choices.indexOf(real[(real.indexOf(choices[pick]) + 1) % real.length]); choose(); },
+    // The real records that were found so far. Made-up designs have their own picker.
+    getRecords: () => ({ records: choices.filter(o => !o.made && !o.own).map(o => ({ key: o.from + "", url: o.url, name: o.name || (o.dark ? "Black" : "Other pressing") })), now: choices[pick]?.from ? choices[pick].from + "" : "", searching: !!song && searches.has(song.id) }),
+    showRecord: key => { const n = choices.findIndex(o => o.from && o.from + "" === key); if (n >= 0 && n !== pick) { pick = n; choose(); } },
     getDesigns: () => designed && choices[pick]?.made ? { now: choices[pick].made, styles: STYLES, colors: designed.colors, small: designed.small } : null,
     setDesign: made => { if (wear(made)) choose(); },
     setCrackle: on => { crackOn = on; ls.set("crackle", on ? "1" : "0"); if (on) startCrackle(); },

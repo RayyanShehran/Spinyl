@@ -61,7 +61,7 @@ The token is stored on your computer and sent only to Discogs. Don't share it or
 
 ## Use it
 
-- **Tonearm:** tap it to pause, and tap again to play. You can also drag it across the record to move through the song. Lift it off to pause, and put it back to play.
+- **Tonearm:** tap it to pause, and tap again to play. You can also drag it across the record to move through the song. Lift it off to pause, and put it back to play. Drag it in over the label for the next song, or push it out past its rest for the previous one. The small text at the needle says what letting go does.
 - **Record:** hold it to stop the music, turn it to move through the song (one turn is 15 seconds), and let go to play on.
 - **Click the record** to see it next to its album cover. Click again to go back.
 
@@ -73,11 +73,12 @@ Hover over the record and open the **…** menu, or press **Alt+V** anywhere in 
 | Use my own photo | Uses a picture from your computer for this album. You can also drop a picture on the record |
 | Find a photo | Opens an image search in your browser. Copy a picture that shows the whole record, go back to Spotify and press Ctrl+V |
 | Remove my photo | Goes back to the photo that was found (only shown when you use your own) |
-| Try another photo | Shows the next real photo that was found, and remembers it for this album |
+| Try another photo | Shows all the real records that were found for this album, to pick one. More can appear while it is still looking. Your choice is remembered |
 | Change the design | For a makeshift record: nine styles (marbled, splatter, picture disc, half and half, color in color, galaxy, smoke, glitter, zoetrope) and the cover's colors to choose from. Remembered for this album |
 | Vinyl crackle | Adds a quiet crackle |
 | Tonearm | Silver, graphite or off |
 | Album color background | Colors the background from the album cover |
+| Clean full screen | Full screen shows only the record, the song and the album. Press Esc, or the button below **…**, to get Spotify's controls back. Another Esc leaves full screen |
 | Discogs token | Adds or changes your token |
 | Show the real black record | Appears when a makeshift record is shown although a real one was found. **Show a made-up record** goes back. Your choice is remembered for this album |
 | Check my albums | Looks up 30 of your albums in the background, which takes several minutes. Afterwards **Copy album check** copies what was found and why photos were refused, and **Copy its photos** copies a picture of the photos of albums without a colored record. Needs a Discogs token, which isn't in either |
@@ -126,7 +127,7 @@ If you downloaded the ZIP, download it again and run the last two lines.
 | Many albums get a makeshift record | Add a Discogs token. If you have one, choose **Copy problem report**: it lists the last albums and what became of their photos |
 | Spotify's cover stays | Open the … menu, which says why |
 | A song shows a short looping video | That is Spotify's Canvas, and there is no cover to replace. Turn Canvas off in Spotify's settings |
-| The photo is soft or the record is small | Discogs only offers photos up to 600 pixels. Small ones are drawn smaller so they stay clean. **Find a photo** lets you use a larger one |
+| The photo is soft | Discogs only offers photos up to 600 pixels. **Find a photo** lets you use a larger one |
 | It shows a wrong or ugly record | Use **Try another photo**, or your own |
 | The library jumps while scrolling | Spicetify 2.46.7 causes this on Spotify 1.3.14. Real Vinyl fixes it while it is installed, also when it's switched off in the menu |
 
