@@ -7,7 +7,7 @@
   if (!S || !S.Player || !S.Player.data || !S.Platform || !document.body) { setTimeout(spinyl, 300); return; }
   if (window.__realVinyl) return;
 
-  const VERSION = "116c21c";
+  const VERSION = "867e27e";
   const LEFT_OUT = ""; // only tools/memory-test.ps1 fills this in: parts that stay off, to see what each one costs
   // The add-on was called Real Vinyl at first. Its stored settings and records keep that name, so nothing is lost, and so does the
   // mark on the page, so an old copy and a new one never run together.
@@ -2184,6 +2184,16 @@ img[data-rv-cover] { opacity: 0 !important; }
 .rv-bars:not(.rv-can), .rv-ly:not(.rv-can) { display: none; }
 .rv-turning > .rv-more, .rv-overlay:has(> .rv-held) > .rv-more { opacity: 0 !important; }
 
+/* Spotify moves its cover between the side panel and full screen with a view transition. The record takes the cover's place in it, or
+ * there would be two for a moment: one fading out where it was, and one coming from the middle of the screen. */
+:root:is([data-transition="cinema-npv"], [data-transition="cinema-library-npv"])[data-rv-dressed] :is([data-rv-cover], [data-rv-host], [data-rv-frame]) { view-transition-name: none !important; }
+:root:is([data-transition="cinema-npv"], [data-transition="cinema-library-npv"])[data-rv-dressed] .rv-overlay { view-transition-name: cinema-npv-media; }
+:root[data-rv-dressed]::view-transition-group(cinema-npv-media) { z-index: 1; }
+:root[data-rv-dressed]::view-transition-old(cinema-npv-media) { display: none; }
+:root[data-rv-dressed]::view-transition-new(cinema-npv-media) { animation: none; left: 50%; width: auto; height: 100%; translate: -50% 0; } /* as tall as the record in both, but with other margins at its sides */
+:root[data-rv-dressed]::view-transition-old(cinema-npv-media):only-child { display: block; } /* with the side panel closed there is nowhere to go */
+:root[data-rv-dressed]::view-transition-new(cinema-npv-media):only-child { animation: rv-in .25s both; }
+
 /* Full screen with only the record, the song and the album. Spotify's bars are hidden, not removed, and the picture takes their room. */
 [data-rv-hush], [data-rv-hush] * { visibility: hidden !important; pointer-events: none !important; }
 [data-rv-calm] { transition: none !important; }
@@ -2196,6 +2206,8 @@ img[data-rv-cover] { opacity: 0 !important; }
 /* No scrollbar either, whether it is Spotify's own or the browser's, and whichever part of the page it belongs to */
 [data-rv-bare] .os-scrollbar { visibility: hidden !important; }
 [data-rv-bare] :not(.rv-menu, .rv-menu *)::-webkit-scrollbar { display: none !important; }
+/* The background stays behind while they come back, or there would be black in their place */
+.rv-bg.rv-behind { position: fixed; z-index: 99; transition: opacity .35s ease-in; }
 [data-rv-stage] { position: fixed !important; margin: 0 !important; max-width: none !important; max-height: none !important; outline: none !important; z-index: 100 !important;
   left: var(--rv-left, 0) !important; top: var(--rv-top, 0) !important; right: auto !important; bottom: auto !important; width: 100vw !important; height: 100vh !important; transition: none !important; }
 .rv-title { position: absolute; z-index: 2; left: 32px; bottom: 28px; pointer-events: none; color: #fff; text-align: left; animation: rv-in .4s ease both; }
@@ -2270,9 +2282,9 @@ img[data-rv-cover] { opacity: 0 !important; }
 .rv-bg::after { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent 55%, rgb(0 0 0 / .35)); }
 .rv-bg div { position: absolute; inset: 0; }
 .rv-bg .rv-new { animation: rv-in 1.2s ease both; } /* over the last one, and not again when the view changes */
-.rv-bg img { max-width: none; position: absolute; left: 50%; top: 50%; width: 150cqmax; height: 150cqmax; margin: -75cqmax 0 0 -75cqmax; animation: rv-drift 38s ease-in-out infinite alternate; }
-.rv-bg img + img { opacity: .22; animation-duration: 53s; animation-direction: alternate-reverse; }
-.rv-bg:not(.rv-playing) img { animation-play-state: paused; }
+.rv-bg :is(img, canvas) { max-width: none; position: absolute; left: 50%; top: 50%; width: 150cqmax; height: 150cqmax; margin: -75cqmax 0 0 -75cqmax; animation: rv-drift 38s ease-in-out infinite alternate; }
+.rv-bg :is(img, canvas) + :is(img, canvas) { opacity: .22; animation-duration: 53s; animation-direction: alternate-reverse; }
+.rv-bg:not(.rv-playing) :is(img, canvas) { animation-play-state: paused; }
 @keyframes rv-in { from { opacity: 0; } }
 /* A slow sway: a full turn would mix opposite colors into grey. */
 @keyframes rv-drift { from { transform: rotate(-22deg); } to { transform: rotate(22deg) scale(1.12); } }
@@ -2714,6 +2726,33 @@ function createSpinylUI(engine) {
     };
     look(document.documentElement, 7);
   }
+  /* The background over the whole window, but for where full screen will be, fading out over the bars. Call before full screen shrinks. */
+  function stayBehind(root) {
+    if (!backdrop.isConnected || !backdrop.lastElementChild) return;
+    const behind = backdrop.cloneNode();
+    behind.classList.add("rv-behind");
+    for (const layer of backdrop.children) {
+      const copy = layer.cloneNode();
+      copy.className = "";
+      for (const img of layer.children) {
+        const c = document.createElement("canvas");
+        c.width = img.naturalWidth, c.height = img.naturalHeight;
+        c.getContext("2d").drawImage(img, 0, 0);
+        copy.append(c);
+      }
+      behind.append(copy);
+    }
+    document.body.append(behind);
+    // Where it is in its slow movement
+    const [now, then] = [backdrop, behind].map((el) => [...el.querySelectorAll("img, canvas")]);
+    then.forEach((c, i) => c.getAnimations().forEach((a, k) => (a.currentTime = now[i]?.getAnimations()[k]?.currentTime ?? 0)));
+    requestAnimationFrame(() => {
+      const { left: l, top: t, right: r, bottom: b } = root.getBoundingClientRect();
+      behind.style.clipPath = `path(evenodd, "M0 0H${innerWidth}V${innerHeight}H0ZM${l} ${t}H${r}V${b}H${l}Z")`;
+      behind.style.opacity = 0;
+    });
+    setTimeout(() => (behind.remove(), giveBack(...then)), 450);
+  }
   function showBars() {
     if (!bare) return;
     for (const name of ["data-rv-corner", "data-rv-corner-before", "data-rv-corner-after"]) for (const el of document.querySelectorAll(`[${name}]`)) el.removeAttribute(name);
@@ -2722,6 +2761,7 @@ function createSpinylUI(engine) {
     for (const el of bare.still) el.removeAttribute("data-rv-still");
     // Spotify slides its page to a new margin, which would show its search bar for a moment
     const { root } = bare;
+    if (fading) stayBehind(root);
     root.setAttribute("data-rv-calm", "");
     root.removeAttribute("data-rv-stage");
     setTimeout(() => root.removeAttribute("data-rv-calm"), 100);
@@ -3252,6 +3292,17 @@ function createSpinylUI(engine) {
       queueSync();
     }, wait);
     return false;
+  };
+  /* The record has to be on the new cover when Spotify's view transition looks where things are, right after this */
+  const startTransition = document.startViewTransition;
+  if (startTransition) document.startViewTransition = function (how) {
+    const change = typeof how === "function" ? how : how?.update;
+    if (!change) return startTransition.call(this, how);
+    const both = async () => {
+      await change();
+      if (/^cinema/.test(document.documentElement.dataset.transition || "") && vinylOn && !holding) guarded(sync);
+    };
+    return startTransition.call(this, change === how ? both : { ...how, update: both });
   };
   const watcher = new MutationObserver((list) => {
     if (list.some((m) => !overlay.contains(m.target) && !menu?.contains(m.target) && !backdrop.contains(m.target) && !title.contains(m.target) && !setup?.contains(m.target)) && (holding || concerns(list))) {
