@@ -678,7 +678,7 @@ function rvCreditSpot(box, root, width, height, inPanel) {
 }
 
 /* mid: where the middle should be, if not the cover's. Every record gets the same size, whatever its photo's. */
-const RV_CARD_GAP = 20; // between the record and a card below it
+const RV_CARD_GAP = 24; // between the record and what Spotify shows below it, such as cards or a heading
 const rvPainted = (style) => style.backgroundImage !== "none" || !/^(transparent|rgba\(.*, 0\))$/.test(style.backgroundColor);
 function rvFreeBox(img, root, host, both, arm, inPanel, mid) {
   const cover = img.getBoundingClientRect();
@@ -699,6 +699,10 @@ function rvFreeBox(img, root, host, both, arm, inPanel, mid) {
   // Hidden controls count too, so the record keeps its size when they come and go.
   const others = [];
   let cards = false;
+  const below = (r) => {
+    others.push({ left: r.left, right: r.right, width: r.width, height: r.height + RV_CARD_GAP, top: Math.max(r.top - RV_CARD_GAP, cover.top + cover.height / 2), bottom: r.bottom });
+    cards = true;
+  };
   for (const el of root.querySelectorAll("*")) {
     if (host.contains(el) || el.contains(host) || el.closest(".rv-bg, .rv-credit, .rv-lyrics, .rv-below, [data-rv-hush]")) continue; // the lyrics are on their way out
     const text = [...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim());
@@ -706,8 +710,7 @@ function rvFreeBox(img, root, host, both, arm, inPanel, mid) {
     let r = el.getBoundingClientRect();
     // Cards that stick up from below, such as the credits. Not only what is written on them: they would cover the record's lower edge.
     if (!inPanel && r.width > 80 && r.width < area.right - area.left - 4 && r.height > 40 && r.top > cover.top + cover.height / 2 && r.top < area.bottom && rvPainted(getComputedStyle(el))) {
-      others.push({ left: r.left, right: r.right, width: r.width, height: r.height + RV_CARD_GAP, top: Math.max(r.top - RV_CARD_GAP, cover.top + cover.height / 2), bottom: r.bottom });
-      cards = true;
+      below(r);
       continue;
     }
     // The top bar, if it has a color of its own
@@ -719,7 +722,10 @@ function rvFreeBox(img, root, host, both, arm, inPanel, mid) {
       range.selectNodeContents(el);
       r = range.getBoundingClientRect();
     }
-    if (r.width && r.height && !hits(cover, r, -1)) others.push(r);
+    if (!r.width || !r.height) continue;
+    // The heading of what comes next on the page. In a low window it can reach over the lower edge of Spotify's own cover.
+    if (!inPanel && !sticky && text && r.top > cover.top + cover.height * 0.8 && r.top < area.bottom && !el.closest("button, a")) below(both ? { left: area.left, right: area.right, width: area.right - area.left, height: r.height, top: r.top, bottom: r.bottom } : r); // the cover has a straight edge, which looks wrong beside it too
+    else if (!hits(cover, r, -1)) others.push(r);
   }
   // The playback bar, which themes may float over the page
   for (const el of document.querySelectorAll('[data-testid="now-playing-bar"], [data-testid="now-playing-widget"]')) {
@@ -838,7 +844,7 @@ img[data-rv-cover] { opacity: 0 !important; }
 :is([data-rv-words], [data-rv-held]) [data-rv-stage][data-rv-tint] :not(.rv-bg, .rv-credit, .rv-title, .rv-lyrics, .rv-overlay, .rv-menu, .rv-bg *, .rv-credit *, .rv-title *, .rv-lyrics *, .rv-overlay *, .rv-menu *),
 :is([data-rv-words], [data-rv-held]) [data-rv-stage][data-rv-tint] :not(.rv-bg, .rv-credit, .rv-title, .rv-lyrics, .rv-overlay, .rv-menu, .rv-bg *, .rv-credit *, .rv-title *, .rv-lyrics *, .rv-overlay *, .rv-menu *)::before, :is([data-rv-words], [data-rv-held]) [data-rv-stage][data-rv-tint] :not(.rv-bg, .rv-credit, .rv-title, .rv-lyrics, .rv-overlay, .rv-menu, .rv-bg *, .rv-credit *, .rv-title *, .rv-lyrics *, .rv-overlay *, .rv-menu *)::after {
   background: none !important; border-color: transparent !important; outline: none !important; filter: none !important; backdrop-filter: none !important; }
-:is([data-rv-words], [data-rv-held]) [data-rv-stage] img:not(.rv-bg, .rv-credit, .rv-title, .rv-lyrics, .rv-overlay, .rv-menu, .rv-bg *, .rv-credit *, .rv-title *, .rv-lyrics *, .rv-overlay *, .rv-menu *) { opacity: 0 !important; }
+:is([data-rv-words], [data-rv-held]) :is([data-rv-stage], [data-rv-pane]) img:not(.rv-bg, .rv-credit, .rv-title, .rv-lyrics, .rv-overlay, .rv-menu, .rv-bg *, .rv-credit *, .rv-title *, .rv-lyrics *, .rv-overlay *, .rv-menu *) { opacity: 0 !important; }
 
 /* --rv-s is the record's width, --rv-x how far it is moved out of the sleeve */
 .rv-overlay { position: absolute; z-index: 1; pointer-events: none; overflow-x: clip; overflow-y: visible;
@@ -954,8 +960,8 @@ img[data-rv-cover] { opacity: 0 !important; }
 /* The dark box behind the window's own buttons, where the page draws it */
 [data-rv-bare] [data-rv-corner], [data-rv-bare] [data-rv-corner-before]::before, [data-rv-bare] [data-rv-corner-after]::after { background: none !important; backdrop-filter: none !important; box-shadow: none !important; }
 /* No scrollbar either, whether it is Spotify's own or the browser's, and whichever part of the page it belongs to */
-[data-rv-bare] .os-scrollbar { visibility: hidden !important; }
-[data-rv-bare] :not(.rv-menu, .rv-menu *)::-webkit-scrollbar { display: none !important; }
+[data-rv-bare] .os-scrollbar, [data-rv-pane] .os-scrollbar { visibility: hidden !important; }
+[data-rv-bare] :not(.rv-menu, .rv-menu *)::-webkit-scrollbar, [data-rv-pane] ::-webkit-scrollbar { display: none !important; }
 /* The background stays behind while they come back, or there would be black in their place */
 .rv-bg.rv-behind { position: fixed; z-index: 99; transition: opacity .35s ease-in; }
 [data-rv-stage] { position: fixed !important; margin: 0 !important; max-width: none !important; max-height: none !important; outline: none !important; z-index: 100 !important;
@@ -967,11 +973,11 @@ img[data-rv-cover] { opacity: 0 !important; }
 
 /* The lyrics beside the record */
 .rv-title.rv-below { left: 41vw; } /* under the lyrics, which end above it */
-.rv-lyrics { position: absolute; z-index: 2; top: 0; bottom: 0; left: var(--rv-from); right: 4vw; overflow: hidden auto; scrollbar-width: none; overscroll-behavior: contain;
-  font-size: var(--rv-size); color: #fff; animation: rv-in .4s ease .3s both; /* once the record has made room */ mask-image: linear-gradient(transparent 4%, #000 22%, #000 78%, transparent 96%); }
+.rv-lyrics { position: absolute; z-index: 2; overflow: hidden auto; scrollbar-width: none; overscroll-behavior: contain;
+  color: #fff; animation: rv-in .4s ease .3s both; /* once the record has made room */ mask-image: linear-gradient(transparent 4%, #000 22%, #000 78%, transparent 96%); }
 .rv-lyrics::-webkit-scrollbar { display: none; }
-.rv-lyrics.rv-short { bottom: 100px; mask-image: linear-gradient(transparent 4%, #000 22%, #000 78%, transparent); }
-.rv-lyrics::before, .rv-lyrics::after { content: ""; display: block; height: 48vh; }
+.rv-lyrics.rv-short { mask-image: linear-gradient(transparent 4%, #000 22%, #000 78%, transparent); }
+.rv-lyrics::before, .rv-lyrics::after { content: ""; display: block; height: var(--rv-pad); }
 .rv-lyrics button { display: block; width: 100%; margin: 0; padding: .24em 0; border: 0; background: none; color: inherit; cursor: pointer; pointer-events: auto;
   font: inherit; font-weight: 700; line-height: 1.25; letter-spacing: -.01em; text-align: start; opacity: .62; transition: opacity .25s; overflow-wrap: break-word; }
 .rv-lyrics button.rv-was { opacity: .34; }
@@ -1056,7 +1062,7 @@ function createSpinylUI(engine) {
   let knobOn = store.get("knob") !== "off";
   let peeking = false; // the bars are back for now, until full screen is left
   let mounted = null; // { surface, root, img, host, frames }
-  let lyricsOn = store.get("lyrics") === "on"; // the song's lyrics beside the record, in the clean full screen
+  let lyricsOn = store.get("lyrics") === "on"; // the song's lyrics beside the record, in full screen
   let lyricsLook = store.get("lyrics-look") === "edge" ? "edge" : "whole"; // the whole record, or a larger one partly off the screen
   let both = store.get("view") === "both"; // the record together with its cover
   let held = null; // where the arm was dropped, until Spotify catches up
@@ -1219,7 +1225,7 @@ function createSpinylUI(engine) {
   }
   for (const el of [record, sleeve, tonearm.grip, knob.grip]) el.addEventListener("wheel", knob.onWheel, { passive: false });
   const toggleBoth = () => {
-    if (words.shown && !inWindow()) return; // no room for the cover beside the lyrics
+    if (words.shown && !coverFits()) return; // no room for the cover beside the lyrics
     both = !both;
     store.set("view", both ? "both" : "record");
     if (words.shown) {
@@ -1329,7 +1335,7 @@ function createSpinylUI(engine) {
   const words = { box: document.createElement("div"), of: "", lines: null, shown: false, at: -1, handsOff: 0 }; // lines: null while loading, [] if there are none
   words.box.className = "rv-lyrics";
   // The record moves aside once there are lyrics, and stays there while those of the next song are loading
-  const wanted = () => lyricsOn && !!bare && (words.lines ? words.lines.length > 0 : words.shown);
+  const wanted = () => lyricsOn && mounted?.surface === "fullscreen" && (words.lines ? words.lines.length > 0 : words.shown);
   async function readLyrics() {
     const uri = (Spicetify.Player.data?.item || Spicetify.Player.data?.track)?.uri || "";
     if (uri === words.of && !(words.failed && performance.now() > words.failed)) return;
@@ -1361,7 +1367,7 @@ function createSpinylUI(engine) {
       words.box.append(p);
     }
     words.box.scrollTop = 0;
-    if (!words.lines.length && lyricsOn && bare && !retry) Spicetify.showNotification?.(found ? "Spotify has no lyrics for this song." : "The lyrics can't be loaded right now.");
+    if (!words.lines.length && lyricsOn && mounted?.surface === "fullscreen" && !retry) Spicetify.showNotification?.(found ? "Spotify has no lyrics for this song." : "The lyrics can't be loaded right now.");
     showLyrics();
   }
   let changing = false; // see change
@@ -1391,19 +1397,57 @@ function createSpinylUI(engine) {
   }
   /* Whether Spotify is in a normal window, also a maximized one, instead of over the whole screen */
   const inWindow = () => !document.fullscreenElement && !matchMedia("(display-mode: fullscreen)").matches && ((outerHeight || innerHeight) < screen.height || (outerWidth || innerWidth) < screen.width);
-  /* There the cover stays with its record beside the lyrics, spaced as without them */
-  const spread = () => both && inWindow();
+  /* The part of the window the lyrics and the record share: all of it, or Spotify's own pane while its controls and side panel show */
+  function lyricsRoom() {
+    if (bare) return { left: 0, top: 0, right: innerWidth, bottom: innerHeight, width: innerWidth, height: innerHeight };
+    const room = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+    for (let el = mounted.host; el && el !== document.body; el = el.parentElement) {
+      if (el !== mounted.root && (el.hasAttribute("data-rv-frame") || getComputedStyle(el).overflow === "visible")) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < innerWidth * 0.3 || r.height < innerHeight * 0.3) continue;
+      room.left = Math.max(room.left, r.left);
+      room.top = Math.max(room.top, r.top);
+      room.right = Math.min(room.right, r.right);
+      room.bottom = Math.min(room.bottom, r.bottom);
+    }
+    room.top += 56; // the name of the playlist and the buttons beside it
+    return { ...room, width: room.right - room.left, height: room.bottom - room.top };
+  }
+  /* Where the cover can stay with its record beside the lyrics. Not over the whole screen, where the record is larger. */
+  const coverFits = () => (bare ? inWindow() : lyricsRoom().width >= 1000);
+  const spread = () => both && coverFits();
+  function layWords() {
+    const room = lyricsRoom();
+    const pair = spread();
+    const edge = !pair && lyricsLook === "edge";
+    const { box } = words;
+    const from = (box.offsetParent || mounted.root).getBoundingClientRect();
+    const font = pair ? Math.min(room.width * 0.021, room.height * 0.043) : edge ? Math.min(room.width * 0.031, room.height * 0.056) : Math.min(room.width * 0.024, room.height * 0.043);
+    const { scrollTop, scrollHeight } = box;
+    const before = box.style.cssText;
+    box.classList.toggle("rv-short", edge && !!bare);
+    Object.assign(box.style, {
+      left: `${room.left - from.left + room.width * (pair ? 0.64 : edge ? 0.41 : 0.535)}px`,
+      top: `${room.top - from.top}px`,
+      width: `${room.width * (pair ? 0.32 : edge ? 0.55 : 0.425)}px`,
+      height: `${room.height - (edge && bare ? 100 : 0)}px`,
+      fontSize: `${Math.min(84, Math.max(bare ? 22 : 20, font))}px`,
+    });
+    box.style.setProperty("--rv-pad", `${room.height * 0.48}px`);
+    // Other letters or another width move every line, so the one that is sung goes back to the middle
+    if (box.style.cssText === before || !words.lines?.length) return;
+    words.handsOff = 0;
+    if (words.synced) centerLine("instant");
+    else box.scrollTop = (scrollTop / scrollHeight) * box.scrollHeight;
+  }
   function showLyrics() {
-    if (lyricsOn && bare) readLyrics();
+    if (lyricsOn) readLyrics();
     const on = wanted();
-    lyricsButton.setAttribute("aria-pressed", String(lyricsOn && !!bare));
-    const pair = on && spread();
-    const edge = on && !pair && lyricsLook === "edge";
+    lyricsButton.setAttribute("aria-pressed", String(lyricsOn));
+    const edge = on && !!bare && !spread() && lyricsLook === "edge";
     if (on) {
-      words.box.classList.toggle("rv-short", edge);
       if (words.box.parentElement !== mounted.root) mounted.root.append(words.box), (words.at = -1);
-      words.box.style.setProperty("--rv-from", pair ? "64vw" : edge ? "41vw" : "53.5vw");
-      words.box.style.setProperty("--rv-size", `clamp(22px, ${pair ? "min(2.1vw, 4.3vh)" : edge ? "min(3.1vw, 5.6vh)" : "min(2.4vw, 4.3vh)"}, 84px)`);
+      layWords();
       if (words.leaving) {
         // Back before they were gone
         const { opacity } = getComputedStyle(words.box);
@@ -1438,8 +1482,11 @@ function createSpinylUI(engine) {
     words.at = n;
     if (performance.now() < words.handsOff) return;
     words.handsOff = 0;
-    const line = lines[Math.max(0, n)];
-    words.box.scrollTo({ top: line.offsetTop + line.offsetHeight / 2 - innerHeight / 2, behavior: first ? "instant" : "smooth" });
+    centerLine(first ? "instant" : "smooth");
+  }
+  function centerLine(behavior) {
+    const line = words.box.querySelectorAll("button")[Math.max(0, words.at)];
+    if (line) words.box.scrollTo({ top: line.offsetTop + line.offsetHeight / 2 - lyricsRoom().height / 2, behavior });
   }
   setInterval(() => words.box.isConnected && !document.hidden && followSong(), 100);
   words.box.addEventListener("wheel", (e) => {
@@ -1447,9 +1494,8 @@ function createSpinylUI(engine) {
     words.handsOff = performance.now() + 4000;
   }, { passive: true });
   function toggleLyrics() {
-    lyricsOn = !(lyricsOn && bare);
+    lyricsOn = !lyricsOn;
     store.set("lyrics", lyricsOn ? "on" : "off");
-    if (lyricsOn) peeking = false;
     change();
   }
   lyricsButton.addEventListener("click", toggleLyrics);
@@ -1459,51 +1505,55 @@ function createSpinylUI(engine) {
     e.stopPropagation();
     toggleLyrics();
   }, true);
-  /* Where the record goes beside the lyrics. The same in every window: by its height, or by its width if that is short. */
+  /* Where the record goes beside the lyrics. The same in every window: by the height there is, or by the width if that is short. */
   function boxByLyrics(record) {
-    if (spread()) {
-      const size = Math.min(innerHeight * 0.64, innerWidth * 0.325);
+    const { left, top, width: w, height: h } = lyricsRoom();
+    const pair = spread();
+    const edge = !pair && lyricsLook === "edge";
+    const at = (x, size, width = size, side = 0) => {
+      const y = top + (h - size) / 2;
+      return { left: left + x, top: y, right: left + x + width, bottom: y + size, width, height: size, side };
+    };
+    if (pair) {
+      const size = Math.min(h * (bare ? 0.64 : 0.8), w * 0.325);
       const wide = size * (1 + RV_BOTH_SHIFT);
-      const middle = innerWidth * 0.305;
-      const y = (innerHeight - size) / 2;
-      const x = middle - (record ? wide : size) / 2;
-      const width = record ? wide + size * RV_ARM_REACH : size;
-      return { left: x, top: y, right: x + width, bottom: y + size, width, height: size, side: record ? Math.min(x, size * (RV_ARM_SPILL - RV_ARM_REACH)) : 0 };
+      if (!record) return at(w * 0.305 - size / 2, size);
+      const x = w * 0.305 - wide / 2;
+      return at(x, size, wide + size * RV_ARM_REACH, Math.min(x, size * (RV_ARM_SPILL - RV_ARM_REACH)));
     }
-    const edge = lyricsLook === "edge";
     if (!record) { // the cover, always whole
-      const size = Math.min(innerHeight * 0.64, innerWidth * (edge ? 0.31 : 0.38));
-      const [x, y] = [innerWidth * (edge ? 0.2 : 0.27) - size / 2, (innerHeight - size) / 2];
-      return { left: x, top: y, right: x + size, bottom: y + size, width: size, height: size, side: 0 };
+      const size = Math.min(h * 0.64, w * (edge ? 0.31 : 0.38));
+      return at(w * (edge ? 0.2 : 0.27) - size / 2, size);
     }
-    const size = edge ? Math.min(innerHeight * 0.885, innerWidth * 0.5) : Math.min(innerHeight * 0.725, innerWidth * 0.41);
-    const x = edge ? innerWidth * 0.33 - size : innerWidth * 0.27 - size / 2;
-    const y = (innerHeight - size) / 2;
-    return { left: x, top: y, right: x + size, bottom: y + size, width: size, height: size, side: size * RV_ARM_SPILL };
+    const size = edge ? Math.min(h * 0.885, w * 0.5) : Math.min(h * 0.725, w * 0.41);
+    return at(edge ? w * 0.33 - size : w * 0.27 - size / 2, size, size, size * RV_ARM_SPILL);
   }
 
   const OURS = ".rv-bg, .rv-credit, .rv-title, .rv-lyrics, .rv-overlay, .rv-menu, script, style, link";
   /* What Spotify shows along the top and the bottom, beside the cover's own part of the page. Lyrics are taller, so they stay. */
-  function hushBars() {
+  let pane = null; // like bare, while the lyrics are open with Spotify's controls: only its own page below the cover is hidden
+  function hushBars(on = bare) {
+    const room = lyricsRoom();
     const hush = (el, depth) => {
-      if (el.matches(OURS) || bare.hushed.has(el)) return;
+      if (el.matches(OURS) || on.hushed.has(el)) return;
       const r = el.getBoundingClientRect();
       const low = r.height < innerHeight * 0.3;
       if (/lyric/i.test(`${el.dataset.testid} ${el.getAttribute("class")}`)) return;
       // The page goes on below the cover, with music videos for example. That can be of any height, and out of view until the picture grows.
-      const below = r.top >= innerHeight * 0.78 && (r.top < innerHeight || mounted.root.contains(el));
-      const bar = low && r.bottom > 0 && r.bottom <= innerHeight * 0.2;
+      const below = r.top >= room.top + room.height * 0.78 && (r.top < innerHeight || mounted.root.contains(el));
+      const bar = bare && low && r.bottom > 0 && r.bottom <= innerHeight * 0.2;
       if (r.width && r.height && (below || bar || el.matches(".os-scrollbar"))) {
-        bare.hushed.add(el);
+        on.hushed.add(el);
         el.setAttribute("data-rv-hush", "");
       } else if (depth && (!low || !r.width || !r.height) && !/auto|scroll/.test(getComputedStyle(el).overflowY)) for (const c of el.children) hush(c, depth - 1);
     };
-    for (let el = mounted.host; el.parentElement && el.parentElement !== document.body; el = el.parentElement)
+    // Beside the controls nothing outside of Spotify's own page
+    for (let el = mounted.host; el.parentElement && el.parentElement !== document.body && (bare || el !== mounted.root); el = el.parentElement)
       for (const other of el.parentElement.children) if (other !== el) hush(other, 5);
     // Nothing is left to scroll to
     for (let el = mounted.host; el && el !== mounted.root.parentElement; el = el.parentElement)
-      if (!bare.still.has(el) && el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY)) {
-        bare.still.add(el);
+      if (!on.still.has(el) && el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY)) {
+        on.still.add(el);
         el.scrollTop = 0;
         el.setAttribute("data-rv-still", "");
       }
@@ -1553,12 +1603,28 @@ function createSpinylUI(engine) {
     });
     setTimeout(() => (behind.remove(), giveBack(...then)), 450);
   }
+  function giveUp({ hushed, still }) {
+    for (const el of hushed) el.removeAttribute("data-rv-hush"), el.toggleAttribute("data-rv-back", fading > 0);
+    for (const el of still) el.removeAttribute("data-rv-still");
+  }
+  function leavePane() {
+    if (!pane) return;
+    giveUp(pane);
+    pane.root.removeAttribute("data-rv-pane");
+    pane = null;
+  }
+  function closeWords() {
+    leavePane();
+    dropWords();
+    words.shown = false;
+    document.documentElement.removeAttribute("data-rv-words");
+    lyricsButton.setAttribute("aria-pressed", "false");
+  }
   function showBars() {
     if (!bare) return;
     for (const name of ["data-rv-corner", "data-rv-corner-before", "data-rv-corner-after"]) for (const el of document.querySelectorAll(`[${name}]`)) el.removeAttribute(name);
-    for (const name of ["data-rv-bare", "data-rv-words"]) document.documentElement.removeAttribute(name);
-    for (const el of bare.hushed) el.removeAttribute("data-rv-hush"), el.toggleAttribute("data-rv-back", fading > 0);
-    for (const el of bare.still) el.removeAttribute("data-rv-still");
+    document.documentElement.removeAttribute("data-rv-bare");
+    giveUp(bare);
     // Spotify slides its page to a new margin, which would show its search bar for a moment
     const { root } = bare;
     if (fading) stayBehind(root);
@@ -1567,10 +1633,7 @@ function createSpinylUI(engine) {
     setTimeout(() => root.removeAttribute("data-rv-calm"), 100);
     for (const name of ["--rv-left", "--rv-top"]) bare.root.style.removeProperty(name);
     title.remove();
-    dropWords();
-    words.shown = false;
     bare = null;
-    lyricsButton.setAttribute("aria-pressed", "false");
   }
   // Lyrics take the cover away too, so what counts is whether full screen is still open
   const forgetPeek = () => {
@@ -1599,9 +1662,26 @@ function createSpinylUI(engine) {
     overlay.classList.toggle("rv-full", full);
     bars.classList.toggle("rv-can", full);
     lyricsButton.classList.toggle("rv-can", full);
-    if (!full || peeking) showBars();
-    else {
+    if (!full) showBars(), closeWords();
+    else if (peeking) {
       const { root } = mounted;
+      const was = !!bare;
+      showBars();
+      if (pane?.root !== root) leavePane();
+      if (wanted()) {
+        if (!pane) {
+          pane = { root, hushed: new Set(), still: new Set() };
+          root.setAttribute("data-rv-pane", "");
+          for (let el = mounted.host; el && el !== root.parentElement; el = el.parentElement) if (el.scrollTop) el.scrollTop = 0; // what is below is told by where it is
+        }
+        hushBars(pane);
+      } else leavePane();
+      showLyrics();
+      if (was && words.shown) words.box.animate({ opacity: 0, offset: 0 }, { duration: 400, delay: 300, fill: "backwards" });
+    } else {
+      const { root } = mounted;
+      if (pane && words.shown) words.box.animate({ opacity: 0, offset: 0 }, { duration: 400, delay: 300, fill: "backwards" });
+      leavePane();
       if (bare?.root !== root) {
         showBars();
         bare = { root, hushed: new Set(), still: new Set() };
@@ -1769,12 +1849,14 @@ function createSpinylUI(engine) {
     const pair = beside && spread();
     const two = both && (!beside || pair);
     dress(shown || beside); // Spotify's own cover stays in the middle, under the lyrics, so a copy of it stands in beside them
-    const key = [mounted.surface, two, !!bare, beside && (pair ? "pair" : lyricsLook) + shown, armLook === "off", img.offsetWidth, innerWidth, innerHeight].join();
+    const room = beside ? lyricsRoom() : null;
+    const key = [mounted.surface, two, !!bare, beside && (pair ? "pair" : lyricsLook) + shown, armLook === "off", img.offsetWidth, innerWidth, innerHeight, room && [room.left, room.width, room.height]].join();
     const known = moving && spots.get(key);
     const at = (s) => ({ left: a.left + s.x * a.width, top: a.top + s.y * a.width, width: s.w * a.width, height: s.h * a.width, side: s.side * a.width });
     const box = known ? { ...at(known), right: a.left + (known.x + known.w) * a.width, bottom: a.top + (known.y + known.h) * a.width } : beside ? boxByLyrics(shown) : shown ? rvFreeBox(img, root, host, both, armLook !== "off", mounted.surface === "panel", bare ? innerHeight / 2 : undefined) : a;
     if ((shown || beside) && !moving) spots.set(key, { x: (box.left - a.left) / a.width, y: (box.top - a.top) / a.width, w: box.width / a.width, h: box.height / a.width, side: (box.side || 0) / a.width });
     placedAt = coverAt();
+    if (beside && words.box.isConnected) layWords(); // also while the side panel opens or is made wider
     const side = box.side || 0; // room for the shadow; what is past it is cut off, or the panel would scroll sideways
     if (smooth === true) {
       if (from?.width) {
@@ -1796,9 +1878,9 @@ function createSpinylUI(engine) {
     const k = img.offsetWidth / a.width;
     overlay.classList.toggle("rv-both", two && shown);
     overlay.classList.toggle("rv-cover", beside && !shown);
-    overlay.style.setProperty("--rv-btn-x", `${Math.max(0, beside ? 24 - box.left : 0) * k}px`);
+    overlay.style.setProperty("--rv-btn-x", `${Math.max(0, beside ? room.left + 24 - box.left : 0) * k}px`);
     // In a normal window Spotify's own menu button is in the corner, on top of everything
-    const buttons = { x: box.left + Math.max(0, beside ? 24 - box.left : 0), y: beside && box.left < 0 ? 24 : box.top };
+    const buttons = { x: box.left + Math.max(0, beside ? room.left + 24 - box.left : 0), y: beside && box.left < room.left ? room.top + (bare ? 24 : 0) : box.top };
     if (bare && buttons.x < 80 && buttons.y < 64) buttons.y = 68;
     overlay.style.setProperty("--rv-btn-y", `${(buttons.y - box.top) * k}px`);
     Object.assign(overlay.style, {
@@ -1822,7 +1904,7 @@ function createSpinylUI(engine) {
     const art = img.currentSrc || img.src;
     const track = rvCurrentTrack();
     if (sleeve.src !== art && (!rvArtId(art) || !track?.artIds.size || track.artIds.has(rvArtId(art)))) sleeve.src = art; // not the last song's
-    record.setAttribute("aria-label", beside && !inWindow() ? "The record" : both ? "Show only the record" : "Show the record with its album cover");
+    record.setAttribute("aria-label", beside && !coverFits() ? "The record" : both ? "Show only the record" : "Show the record with its album cover");
   }
   // In the panel the line scrolls with the record. In full screen it is on the screen itself, as the record's layer ends beside it.
   let unplaced = false; // it came while the record was held, so its place isn't known yet
@@ -1835,7 +1917,7 @@ function createSpinylUI(engine) {
     if (credit.style.display === "none") return;
     if (before) return void ([credit.style.left, credit.style.top] = before);
     const size = credit.getBoundingClientRect();
-    const spot = words.shown ? { left: innerWidth - 12 - size.width, top: innerHeight - 6 - size.height } : (box.others && rvCreditSpot(box, mounted.root, size.width, size.height, inPanel)) || { left: box.right - size.width, top: box.bottom + 4 };
+    const spot = words.shown ? { left: lyricsRoom().right - 12 - size.width, top: lyricsRoom().bottom - 6 - size.height } : (box.others && rvCreditSpot(box, mounted.root, size.width, size.height, inPanel)) || { left: box.right - size.width, top: box.bottom + 4 };
     const from = (credit.offsetParent || parent).getBoundingClientRect();
     credit.style.left = `${(spot.left - from.left) * k + (inPanel ? 0 : parent.scrollLeft)}px`;
     credit.style.top = `${(spot.top - from.top) * k + (inPanel ? 0 : parent.scrollTop)}px`;
@@ -1907,7 +1989,7 @@ function createSpinylUI(engine) {
     mounted.host.removeAttribute("data-rv-host");
     if (mounted.madeRelative) mounted.host.style.position = "";
     dress(false);
-    if (next?.root !== mounted.root) showTint(false), showBars();
+    if (next?.root !== mounted.root) showTint(false), showBars(), closeWords();
     mounted = null;
   }
 

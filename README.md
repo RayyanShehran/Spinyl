@@ -74,7 +74,7 @@ The token is stored on your computer and sent only to Discogs. Don't share it or
 - **Click the record** to see it next to its album cover. Click again to go back.
 - **Full screen** shows only the record, the song and the album. Press **Esc**, or the second button beside the record, to get Spotify's controls back. The button hides them again, and another Esc leaves full screen.
 - **Volume knob:** in full screen, turn the knob in front of the tonearm, or scroll over the record. Click the knob to mute, and click again to go back. It is Spotify's own volume. With Spotify's controls showing, use Spotify's slider.
-- **Lyrics:** in full screen, press **L** or the third button beside the record to see the lyrics next to it. Click a line to jump there, or scroll through them. Press **L** again to go back. When Spotify is in a window, the album cover stays beside the record if you have it showing.
+- **Lyrics:** in full screen, press **L** or the third button beside the record to see the lyrics next to it. Click a line to jump there, or scroll through them. Press **L** again to go back. With Spotify's controls showing, the lyrics stay inside its own page, so a side panel such as the friends list stays visible. If the album cover is showing beside the record, it stays there wherever there is room.
 
 Hover over the record and open the **…** menu, or press **Alt+V** anywhere in Spotify:
 
