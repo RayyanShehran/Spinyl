@@ -7,7 +7,7 @@
   if (!S || !S.Player || !S.Player.data || !S.Platform || !document.body) { setTimeout(spinyl, 300); return; }
   if (window.__realVinyl) return;
 
-  const VERSION = "52a5c97";
+  const VERSION = "a2eb72d";
   const LEFT_OUT = ""; // only tools/memory-test.ps1 fills this in: parts that stay off, to see what each one costs
   // The add-on was called Real Vinyl at first. Its stored settings and records keep that name, so nothing is lost, and so does the
   // mark on the page, so an old copy and a new one never run together.
@@ -2478,9 +2478,13 @@ function createSpinylUI(engine) {
   }
   for (const el of [record, sleeve, tonearm.grip, knob.grip]) el.addEventListener("wheel", knob.onWheel, { passive: false });
   const toggleBoth = () => {
-    if (words.shown) return; // no room for the cover beside the lyrics
+    if (words.shown && !inWindow()) return; // no room for the cover beside the lyrics
     both = !both;
     store.set("view", both ? "both" : "record");
+    if (words.shown) {
+      showLyrics(); // they start further left without the cover
+      words.box.animate({ opacity: 0, offset: 0 }, { duration: 400, delay: 300, fill: "backwards" });
+    }
     place(true);
   };
   record.addEventListener("click", toggleBoth);
@@ -2644,16 +2648,21 @@ function createSpinylUI(engine) {
       words.leaving = null;
     };
   }
+  /* Whether Spotify is in a normal window, also a maximized one, instead of over the whole screen */
+  const inWindow = () => !document.fullscreenElement && !matchMedia("(display-mode: fullscreen)").matches && ((outerHeight || innerHeight) < screen.height || (outerWidth || innerWidth) < screen.width);
+  /* There the cover stays with its record beside the lyrics, spaced as without them */
+  const spread = () => both && inWindow();
   function showLyrics() {
     if (lyricsOn && bare) readLyrics();
     const on = wanted();
     lyricsButton.setAttribute("aria-pressed", String(lyricsOn && !!bare));
-    const edge = on && lyricsLook === "edge";
+    const pair = on && spread();
+    const edge = on && !pair && lyricsLook === "edge";
     if (on) {
       words.box.classList.toggle("rv-short", edge);
       if (words.box.parentElement !== mounted.root) mounted.root.append(words.box), (words.at = -1);
-      words.box.style.setProperty("--rv-from", edge ? "41vw" : "53.5vw");
-      words.box.style.setProperty("--rv-size", `clamp(22px, ${edge ? "min(3.1vw, 5.6vh)" : "min(2.4vw, 4.3vh)"}, 84px)`);
+      words.box.style.setProperty("--rv-from", pair ? "64vw" : edge ? "41vw" : "53.5vw");
+      words.box.style.setProperty("--rv-size", `clamp(22px, ${pair ? "min(2.1vw, 4.3vh)" : edge ? "min(3.1vw, 5.6vh)" : "min(2.4vw, 4.3vh)"}, 84px)`);
       if (words.leaving) {
         // Back before they were gone
         const { opacity } = getComputedStyle(words.box);
@@ -2711,6 +2720,15 @@ function createSpinylUI(engine) {
   }, true);
   /* Where the record goes beside the lyrics. The same in every window: by its height, or by its width if that is short. */
   function boxByLyrics(record) {
+    if (spread()) {
+      const size = Math.min(innerHeight * 0.64, innerWidth * 0.325);
+      const wide = size * (1 + RV_BOTH_SHIFT);
+      const middle = innerWidth * 0.305;
+      const y = (innerHeight - size) / 2;
+      const x = middle - (record ? wide : size) / 2;
+      const width = record ? wide + size * RV_ARM_REACH : size;
+      return { left: x, top: y, right: x + width, bottom: y + size, width, height: size, side: record ? Math.min(x, size * (RV_ARM_SPILL - RV_ARM_REACH)) : 0 };
+    }
     const edge = lyricsLook === "edge";
     if (!record) { // the cover, always whole
       const size = Math.min(innerHeight * 0.64, innerWidth * (edge ? 0.31 : 0.38));
@@ -3007,9 +3025,10 @@ function createSpinylUI(engine) {
     // While Spotify slides or grows the cover into place there is no telling how much room it will have. The record then keeps
     // the place on the cover that it had before.
     const beside = words.shown;
-    const two = both && !beside;
+    const pair = beside && spread();
+    const two = both && (!beside || pair);
     dress(shown || beside); // Spotify's own cover stays in the middle, under the lyrics, so a copy of it stands in beside them
-    const key = [mounted.surface, two, !!bare, beside && lyricsLook + shown, armLook === "off", img.offsetWidth, innerWidth, innerHeight].join();
+    const key = [mounted.surface, two, !!bare, beside && (pair ? "pair" : lyricsLook) + shown, armLook === "off", img.offsetWidth, innerWidth, innerHeight].join();
     const known = moving && spots.get(key);
     const at = (s) => ({ left: a.left + s.x * a.width, top: a.top + s.y * a.width, width: s.w * a.width, height: s.h * a.width, side: s.side * a.width });
     const box = known ? { ...at(known), right: a.left + (known.x + known.w) * a.width, bottom: a.top + (known.y + known.h) * a.width } : beside ? boxByLyrics(shown) : shown ? rvFreeBox(img, root, host, both, armLook !== "off", mounted.surface === "panel", bare ? innerHeight / 2 : undefined) : a;
@@ -3054,7 +3073,7 @@ function createSpinylUI(engine) {
     const c = beside ? boxByLyrics(false) : a;
     for (const [name, v] of [["--rv-cl", c.left - box.left + side], ["--rv-ct", c.top - box.top], ["--rv-cw", c.width]]) overlay.style.setProperty(name, `${v * k}px`);
     overlay.style.setProperty("--rv-cs", c.width / box.height * 0.98);
-    overlay.style.setProperty("--rv-lone", `${two ? (a.left + a.width / 2 - box.left - box.height / 2) * k : 0}px`);
+    overlay.style.setProperty("--rv-lone", `${two ? ((beside ? c : a).left + (beside ? c : a).width / 2 - box.left - box.height / 2) * k : 0}px`);
     placeCredit(box, k, known?.credit);
     if (!moving && spots.has(key)) spots.get(key).credit = [credit.style.left, credit.style.top];
     if ((shown || beside) && !moving && mounted.surface === "fullscreen") flatten();
@@ -3062,7 +3081,7 @@ function createSpinylUI(engine) {
     const art = img.currentSrc || img.src;
     const track = rvCurrentTrack();
     if (sleeve.src !== art && (!rvArtId(art) || !track?.artIds.size || track.artIds.has(rvArtId(art)))) sleeve.src = art; // not the last song's
-    record.setAttribute("aria-label", beside ? "The record" : both ? "Show only the record" : "Show the record with its album cover");
+    record.setAttribute("aria-label", beside && !inWindow() ? "The record" : both ? "Show only the record" : "Show the record with its album cover");
   }
   // In the panel the line scrolls with the record. In full screen it is on the screen itself, as the record's layer ends beside it.
   let unplaced = false; // it came while the record was held, so its place isn't known yet
@@ -3566,7 +3585,7 @@ function createSpinylUI(engine) {
       store.set(TINT_KEY, on ? "on" : "off");
       sync();
     }, { checked: tintOn });
-    item("Lyrics layout", () => {
+    if (!(words.shown && spread())) item("Lyrics layout", () => {
       lyricsLook = lyricsLook === "edge" ? "whole" : "edge";
       store.set("lyrics-look", lyricsLook);
       applyClean();
