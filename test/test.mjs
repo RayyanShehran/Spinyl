@@ -1,8 +1,8 @@
 import {chromium} from 'playwright-core';import fs from 'fs';import {spawn} from 'child_process';import {fileURLToPath} from 'url';
 // Runs spinyl.js in a mock Spotify page with made-up Discogs answers.
-// The parts don't depend on each other, so they run side by side: node test/test.mjs [1|2|3|4]
+// The parts don't depend on each other, so they run side by side: node test/test.mjs [1|2|3|4|5]
 const part=process.argv[2];
-if(!part){const codes=await Promise.all(['1','2','3','4'].map(n=>new Promise(r=>spawn(process.execPath,[fileURLToPath(import.meta.url),n],{stdio:'inherit'}).on('exit',r))));process.exit(codes.some(Boolean)?1:0)}
+if(!part){const codes=await Promise.all(['1','2','3','4','5'].map(n=>new Promise(r=>spawn(process.execPath,[fileURLToPath(import.meta.url),n],{stdio:'inherit'}).on('exit',r))));process.exit(codes.some(Boolean)?1:0)}
 process.chdir(new URL('.',import.meta.url).pathname.replace(/^\/([A-Z]:)/i,'$1'));fs.mkdirSync('screenshots',{recursive:true});
 
 const b=await chromium.launch({executablePath:process.env.CHROME||undefined,channel:process.env.CHROME?undefined:'chrome'});const p=await b.newPage({viewport:{width:1280,height:760}});
@@ -288,6 +288,34 @@ errs.splice(0,errs.length,...errs.filter(e=>!/ERR_(FAILED|INTERNET)/.test(e)));
 await db('dg16:'+T,{at:Date.now(),list:[]});await S(()=>{Object.defineProperty(Spicetify.Player,'data',{get:()=>({item:{uri:'spotify:track:tb',metadata:{title:'Four Out Of Five',artist_name:'Arctic Monkeys',album_title:'Tranquility Base Hotel & Casino',album_uri:'spotify:album:tbhc',image_url:'spotify:image:ab67616d00001e02'+'1'.repeat(24)}}})});fire('songchange')});
 let v;for(let i=0;i<40&&!v?.list.length;i++){await wait(250);v=await db('dg16:'+T)}ok(`"&" finds a record sold with "+", also where nothing was found before (${asks}, ${v?.list.length})`,v.list[0]?.from[0]==9&&asks[0]=='Tranquility Base Hotel Casino');
 ok('and MusicBrainz is asked for all spellings',mbq.some(q=>['&','+','and'].every(j=>q.includes(`"Tranquility Base Hotel ${j} Casino"`))&&q.includes('artist:("Arctic Monkeys")')))}
+}else if(part=='5'){ // Spotify as the remote control of a phone
+const at=a=>p.evaluate(a=>{const r=document.querySelector('.rv-tonearm').getBoundingClientRect(),t=a*Math.PI/180;return[r.left+r.width*(94-Math.sin(t)*60)/100,r.top+r.height*(7+Math.cos(t)*60)/100]},a);
+// The music plays on a phone: orders arrive there after half a second, and the news of them comes back after another half
+{await S(()=>{song(1);setPlay(true);window.CosmosWas=Spicetify.CosmosAsync;Spicetify.CosmosAsync={get:async()=>({lyrics:{syncType:'LINE_SYNCED',lines:[...Array(100)].map((_,i)=>({startTimeMs:String(i*2000),words:'Line '+i}))}})};
+ const P=Spicetify.Player,ph=window.phone={pos:40000,ts:Date.now(),on:true,orders:[],known:true},now=()=>ph.pos+(ph.on?Date.now()-ph.ts:0),LAG=500;P.origin={};
+ // off: how wrong this news is about the time. After a jump the phone loads for a moment
+ const tell=(off=0,load=false)=>{const s={isPaused:!ph.on,isBuffering:load,speed:1,duration:200000,positionAsOfTimestamp:now()+off,timestamp:Date.now()};setTimeout(()=>{s.timestamp+=load?0:LAG;s.positionAsOfTimestamp+=load||s.isPaused?0:LAG;P.origin._state=s;fire('onplaypause')},LAG)};
+ window.tell=tell;const order=(name,f)=>{ph.orders.push(name);setTimeout(f,LAG)};
+ P.origin._state={isPaused:false,isBuffering:false,speed:1,duration:200000,positionAsOfTimestamp:40000,timestamp:Date.now()};
+ P.getProgress=()=>{const s=P.origin._state;return(s.isPaused?0:Date.now()-s.timestamp)+s.positionAsOfTimestamp};P.isPlaying=()=>!P.origin._state.isPaused;
+ P.seek=v=>order('seek',()=>{ph.pos=v;ph.ts=Date.now();if(!ph.on)return tell();tell(0,true);setTimeout(()=>{ph.ts=Date.now();tell()},700)});
+ P.pause=()=>order('pause',()=>{ph.pos=now();ph.on=false;tell()});P.play=()=>P.isPlaying()?ph.orders.push('play dropped'):order('play',()=>{ph.ts=ph.on?ph.ts:Date.now();ph.on=true;tell()});
+ ph.now=now;Spicetify.Platform.ConnectAPI={getActiveDevice:()=>ph.known?{isLocal:false}:null}});await wait(2500);
+const skip=async by=>{await S(()=>phone.orders=[]);const from=(await S(()=>__realVinyl.ui.tonearm.getPose())).angle;await p.mouse.move(...await at(from));await p.mouse.down();await p.mouse.move(...await at(from+by),{steps:5});const label=await S(()=>document.querySelector('.rv-tonearm .rv-time').textContent);await p.mouse.up();return{from,label}};
+const now=()=>S(()=>({on:phone.on,shown:Spicetify.Player.isPlaying(),at:phone.now(),orders:phone.orders+'',angle:__realVinyl.ui.tonearm.getPose().angle}));
+const secs=l=>l.split(':').reduce((m,s)=>m*60+ +s,0);
+for(const known of[true,false]){await p.evaluate(k=>phone.known=k,known);const q=await skip(6);await wait(known?3500:5500);const v=await now();ok(`on a phone, arm moved ahead quickly: it plays on from ${q.label}${known?', after one order':', also if the device is unknown'} ${JSON.stringify(v)}`,v.on&&v.shown&&v.at/1000>secs(q.label)&&v.at/1000<secs(q.label)+7&&(!known||v.orders=='seek')&&v.angle>q.from+4)}
+await S(()=>phone.known=true);{const deg=()=>S(()=>__realVinyl.ui.engine.getAngle()),from=(await now()).angle;await S(()=>phone.orders=[]);await p.mouse.move(...await at(from));await p.mouse.down();await p.mouse.move(...await at(from+3),{steps:5});await wait(2500);const a=await deg();await wait(400);const still=Math.abs(await deg()-a)<1;await p.mouse.up();await wait(2500);const b=await deg();await wait(200);ok('on a phone the record stands still while the arm is held, however long, and then turns again',still&&b!=await deg()&&(await now()).orders=='seek')}
+{const tap=async()=>{await p.mouse.move(...await at((await now()).angle));await p.mouse.down();await p.mouse.up()};await tap();await wait(2500);const a=await now();await tap();await wait(2500);const b=await now();ok('on a phone a tap on the arm pauses, and another plays on',!a.on&&a.angle==-5&&b.on&&b.angle>0);
+ await S(()=>phone.orders=[]);await p.mouse.move(...await at(b.angle));await p.mouse.down();await p.mouse.move(...await at(-5),{steps:5});await p.mouse.up();await wait(2500);const c=await now();ok(`on a phone, arm lifted off: pauses (${c.orders})`,!c.on&&c.orders=='pause');
+ const q=await skip(20);await wait(3500);const e=await now();ok(`and put back on: plays from ${q.label} (${e.orders})`,e.on&&e.shown&&Math.abs(e.at/1000-secs(q.label)-2)<3)}
+{const r=await p.locator('.rv-record').boundingBox(),c=[r.x+r.width/2,r.y+r.height/2],pt=d=>[c[0]+r.width*.36*Math.cos(d*Math.PI/180),c[1]+r.width*.36*Math.sin(d*Math.PI/180)],a=(await now()).at;await S(()=>phone.orders=[]);await p.mouse.move(...pt(100));await p.mouse.down();for(let d=110;d<=260;d+=10)await p.mouse.move(...pt(d));await p.mouse.up();await wait(3000);const v=await now();ok(`on a phone, record turned by hand: moves on and plays on (${v.orders})`,v.on&&v.shown&&v.orders=='seek'&&v.at-a>7000)}
+// the lyrics there
+await S(()=>full4(true));await wait(1800);await p.keyboard.press('l');await wait(1500);
+const lines=async(ms,f)=>{await S(()=>{const o=window.seen=[];window.look=setInterval(()=>{const n=+document.querySelector('.rv-lyrics .rv-now')?.textContent.slice(5);if(n!==o.at(-1))o.push(n)},20)});await f();await wait(ms);return S(()=>(clearInterval(look),seen))};
+{const v=await lines(7000,()=>S(()=>{let i=0;const t=setInterval(()=>++i>12?clearInterval(t):tell(i%2?-600:0),500)}));ok(`on a phone whose clock is set right now and then, the lyrics never go back (${v})`,v.length>=3&&v.every((n,i)=>!i||n==v[i-1]+1))}
+{const n=(await S(()=>+document.querySelector('.rv-lyrics .rv-now').textContent.slice(5)))+20,v=await lines(5000,()=>S(`[...document.querySelectorAll('.rv-lyrics button')].find(b=>b.textContent=='Line ${n}').click()`));v[0]!=n&&v.shift();ok(`on a phone, a click on line ${n} goes there at once and stays (${v})`,v.length>=2&&v.every((x,i)=>x==n+i))}
+}
 }else{
 // moving the arm by hand
 const spinNow=()=>S(()=>`rotate(${__realVinyl.ui.engine.getAngle()}deg)`);

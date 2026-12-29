@@ -69,7 +69,7 @@ The token is stored on your computer and sent only to Discogs. Don't share it or
 
 ## Use it
 
-- **Tonearm:** tap it to pause, and tap again to play. You can also drag it across the record to move through the song. Lift it off to pause, and put it back to play. Drag it in over the label for the next song, or push it out past its rest for the previous one. The small text at the needle says what letting go does.
+- **Tonearm:** tap it to pause, and tap again to play. You can also drag it across the record to move through the song. Lift it off to pause, and put it back to play. Drag it in over the label for the next song, or push it out past its rest for the previous one. The small text at the needle says what letting go does. When the music plays on your phone or another device, it plays on until you let go of the arm.
 - **Record:** hold it to stop the music, turn it to move through the song (one turn is 15 seconds), and let go to play on.
 - **Click the record** to see it next to its album cover. Click again to go back.
 - **Full screen** shows only the record, the song and the album. Press **Esc**, or the second button beside the record, to get Spotify's controls back. The button hides them again, and another Esc leaves full screen.
