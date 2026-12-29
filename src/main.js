@@ -872,12 +872,19 @@
   let onDisc = null, discOf = "";
   const late = () => !!onDisc && discOf !== readSong()?.id;
   const takeOff = () => { onDisc = null; };
-  function paint(src) { if (shown && shown !== src) giveBack(shown); shown = src; disc.dataset.photo = ++photos; draw(); }
+  function paint(src) { if (shown && shown !== src) giveBack(shown); shown = src; draw(); }
   function draw() { dctx.imageSmoothingQuality = "high"; dctx.clearRect(0, 0, disc.width, disc.height); if (shown) dctx.drawImage(shown, 0, 0, disc.width, disc.height); }
   // As many pixels as the screen shows, so the photo is scaled once and stays sharp while turning
   function fit(width) { const n = Math.min(FULL, Math.max(200, Math.round(width * devicePixelRatio))); if (Math.abs(n - disc.width) > 2) { disc.width = disc.height = n; draw(); } }
   const text = () => ui?.refresh();
-  async function showChoice() { const c = choices[pick]; if (!c) return; const mine = job; c.url ||= await c.press(); const i = await rvLoadArtwork(c.url); if (!i) throw new Error("image"); if (late()) await ui.putAway(); if (mine === job && c === choices[pick]) { paint(i); onDisc = c; discOf = song.id; text(); } else giveBack(i); }
+  // A made-up record takes a second or more to draw at full size, so a smaller picture of it shows until then
+  async function showChoice() {
+    const c = choices[pick]; if (!c) return; const mine = job, still = () => mine === job && c === choices[pick];
+    const putOn = async i => { if (late()) await ui.putAway(); if (still()) { paint(i); if (onDisc !== c) disc.dataset.photo = ++photos; onDisc = c; discOf = song.id; text(); } else giveBack(i); };
+    if (c.quick && !c.url && onDisc !== c) { const i = await c.quick().catch(() => null); if (i) await putOn(i); if (!still()) return; }
+    try { c.url ||= await c.press(); } catch (e) { if (still()) throw e; return; }
+    const i = await rvLoadArtwork(c.url); if (!i) throw new Error("image"); await putOn(i);
+  }
   const nothing = () => ls.get("token") ? "No photo of this record found. You can add your own." : "No photo of this record found. Adding a Discogs token finds many more, or use your own photo.";
   const showNone = why => { note = why; if (onDisc && !late() && age(onDisc) >= SIX_HOURS) takeOff(); text(); };
 
@@ -1095,7 +1102,7 @@
     getHistory: () => JSON.parse(ls.get("log") || "[]").join("\n  ") || "none yet",
     getSearch: () => `${lastLog?.of || "-"}: ${lastLog && summary(lastLog) || "nothing new looked up"}${[...(lastLog?.looked || [])].map(([id, r]) => `\n  ${id} [${r.format.slice(0, 70)}] ${r.all} photos: ${r.photos.join(", ") || "none looks like a record"}`).join("")}\n  shown: ${choices[pick]?.from?.join(" photo ") || choices[pick]?.made || "-"}`,
     getState: () => { const c = choices[pick], real = choices.find(o => !o.made); return {
-      source: c?.url ? kindOf(c) : "none", onDisc: onDisc ? kindOf(onDisc) : "none", late: late(), discogsUrl: discogsLink(onDisc), note: c?.made && away ? "The photo of the real record can't be loaded right now. This made-up one fills in until it can." : c?.made ? (real ? `A real record was found${real.wrong ? ", but only with a picture that isn't the cover's" : real.dark ? " in black" : ", but in colors that don't match the cover"}. This one is a made-up design from the cover.` : "This record is a made-up design from the album cover. " + nothing()) : c?.drawn ? "The label is a photo of the real one. The black vinyl around it is drawn, because no good photo of the whole record was found." : c ? "" : note,
+      source: c?.url || (c && c === onDisc) ? kindOf(c) : "none", onDisc: onDisc ? kindOf(onDisc) : "none", late: late(), discogsUrl: discogsLink(onDisc), note: c?.made && away ? "The photo of the real record can't be loaded right now. This made-up one fills in until it can." : c?.made ? (real ? `A real record was found${real.wrong ? ", but only with a picture that isn't the cover's" : real.dark ? " in black" : ", but in colors that don't match the cover"}. This one is a made-up design from the cover.` : "This record is a made-up design from the album cover. " + nothing()) : c?.drawn ? "The label is a photo of the real one. The black vinyl around it is drawn, because no good photo of the whole record was found." : c ? "" : note,
       canTryAnother: choices.filter(o => !o.made).length > (c?.made ? 0 : 1), searching: !!song && !c?.own && searches.has(song.id), black: !!real?.dark, real: !!real, px: c?.px, find: song && `https://www.google.com/search?${new URLSearchParams({ q: `${song.artist} ${clean(song.album)} vinyl record disc`, udm: 2, tbs: "isz:l" })}`, crackle: crackOn, savesDownloads: savesDownloads(), hasToken: !!ls.get("token") }; },
     onShown: () => { wake(); update(!song); },
     // Switched off or on in the menu
