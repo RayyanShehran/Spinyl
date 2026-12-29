@@ -27,6 +27,7 @@ npm test              # all five parts
 - `src/ui.js`: everything on screen. It gets the engine as an object; the comment at its top lists the interface.
 - Both files are large and have long lines. Search for a function by name instead of reading them whole.
 - Song to record: `update()` > own photo, saved records or `search()` > `findDisc()`, `isRecord()`, `cutDisc()` in a worker > `order()`. `offColor()` decides when a made-up record is shown instead.
+- A made-up record is drawn twice (`press()`): small so that a pick shows at once, then at full size. Both have to look the same, so random numbers mustn't depend on the size.
 - Spotify's cover: `rvFindCover()` finds it, `rvFreeBox()` sizes the record. Spotify's elements are hidden, never removed.
 
 ## Decisions, ask the owner before changing

@@ -7,7 +7,7 @@
   if (!S || !S.Player || !S.Player.data || !S.Platform || !document.body) { setTimeout(spinyl, 300); return; }
   if (window.__realVinyl) return;
 
-  const VERSION = "a0b4d4b";
+  const VERSION = "f96461e";
   const LEFT_OUT = ""; // only tools/memory-test.ps1 fills this in: parts that stay off, to see what each one costs
   // The add-on was called Real Vinyl at first. Its stored settings and records keep that name, so nothing is lost, and so does the
   // mark on the page, so an old copy and a new one never run together.
@@ -940,8 +940,8 @@
         return [0.62 * wisp, 0, 1.05 - 0.16 * wisp + 0.1 * (r - 0.65)]; },
       glitter: (dx, dy) => [0, 0, 0.8 + 0.3 * fbm(dx * 3 + 5, dy * 3 + 5, 4)],
     }[design];
-    // Flakes in the vinyl, or stars: how bright each small cell is
-    const cells = Math.round(R / (size > 400 ? 2.6 : 1.3)), flake = design === "glitter" ? 0.86 : design === "galaxy" ? 0.9965 : 2, spark = flake < 2 && Float32Array.from({ length: 4 * cells * cells }, () => { const v = rnd(); return v > flake ? 0.25 + 0.75 * rnd() : 0; });
+    // Flakes in the vinyl, or stars: how bright each small cell is. As many in the quick picture as in the sharp one, so they match.
+    const cells = size > 400 ? 208 : Math.round(R / 1.3), flake = design === "glitter" ? 0.86 : design === "galaxy" ? 0.9965 : 2, spark = flake < 2 && Float32Array.from({ length: 4 * cells * cells }, () => { const v = rnd(); return v > flake ? 0.25 + 0.75 * rnd() : 0; });
     const gaps = []; for (let r = 0.9; r > 0.46; r -= 0.075 + 0.05 * rnd()) gaps.push(r); // between the songs
     const rings = new Float32Array(R + 2 | 0); for (let i = 0; i < rings.length; i++) rings[i] = (rnd() - 0.5) * 0.05 + (noise(i * 0.09, 3) - 0.5) * 0.07;
     const pale = light(base) > 150;
@@ -985,14 +985,25 @@
     return c;
   }
 
-  let presser = null, pressing = 0, pressed = 0; // ends after a short rest, like the ones that check photos
-  function press(cover, made, seed, size = FULL) {
-    const [design, color] = made.split(":");
-    presser ||= new Worker(URL.createObjectURL(new Blob([`${TIDY}const asText=${asText};${readCover};${pressCover};
-      onmessage=async({data:{cover,design,color,seed,size},ports:[to]})=>{try{const c=pressCover(cover,readCover(cover),design,color,seed,size);to.postMessage(await asText(await c.convertToBlob({type:"image/webp",quality:.94})))}catch(e){to.postMessage(null)}finally{cover.close();tidy()}}`], { type: "text/javascript" })));
-    return new Promise((res, rej) => { const { port1, port2 } = new MessageChannel(); clearTimeout(pressed); pressing++;
-      port1.onmessage = ({ data }) => { port1.close(); if (!--pressing) pressed = setTimeout(() => { presser.terminate(); presser = null; }, REST); data ? res(data) : rej(new Error("design")); }; presser.onerror = rej;
-      presser.postMessage({ cover, design, color: +color || 0, seed, size }, [port2]); });
+  // Two workers, so that a new pick never waits for the last one: "quick" draws small ones, "sharp" those at full size.
+  // Each gets one job at a time, and they end after a short rest, like the ones that check photos.
+  const QUICK = 480, pressers = { quick: { line: [] }, sharp: { line: [] } };
+  // first: before those that wait. wanted: asked when its turn comes, as someone may have picked another one meanwhile
+  function press(cover, made, seed, size = FULL, { first, wanted } = {}) {
+    const p = pressers[size === FULL ? "sharp" : "quick"], [design, color] = made.split(":");
+    return new Promise((done, fail) => { p.line[first ? "unshift" : "push"]({ job: { cover, design, color: +color || 0, seed, size, plain: size === QUICK }, wanted, done, fail }); if (!p.now) pressNext(p); });
+  }
+  function pressNext(p) {
+    clearTimeout(p.rest); let next; while ((next = p.line.shift()) && next.wanted && !next.wanted()) next.fail(new Error("not wanted"));
+    p.now = next; if (!next) { p.rest = setTimeout(() => { p.worker?.terminate(); p.worker = null; }, REST); return; }
+    const over = picture => { p.now = null; picture ? next.done(picture) : next.fail(new Error("design")); pressNext(p); };
+    try {
+      if (!p.worker) { const address = URL.createObjectURL(new Blob([`${TIDY}const asText=${asText};${readCover};${pressCover};
+      onmessage=async({data:{cover,design,color,seed,size,plain}})=>{let out=null;try{const c=pressCover(cover,readCover(cover),design,color,seed,size);out=plain?c.transferToImageBitmap():await asText(await c.convertToBlob({type:"image/webp",quality:.94}))}catch{}cover.close();postMessage(out,plain&&out?[out]:[]);tidy()}`], { type: "text/javascript" })); p.worker = new Worker(address); p.address = address; }
+      p.worker.onmessage = ({ data }) => { URL.revokeObjectURL(p.address); over(data); };
+      p.worker.onerror = () => { p.worker.terminate(); p.worker = null; over(null); };
+      p.worker.postMessage(next.job);
+    } catch { over(null); }
   }
   // The designs for an album, the one that suits it best first. The same album always gets the same ones.
   // A design is a style and the number of the cover's color that the vinyl has, such as "marbled:1".
@@ -1005,7 +1016,8 @@
     const cover = img.close ? img : await createImageBitmap(img), { base, inks } = readCover(cover), seed = [...song.id].reduce((h, ch) => Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0, 2166136261);
     // Vinyl in a dull color looks dull, so there the picture itself goes on the record
     const dull = Math.max(...base) - Math.min(...base) < 60, colored = seed & 4 ? ["marbled", "splatter"] : ["splatter", "marbled"], order = dull ? ["picture disc", ...colored] : [...colored, "picture disc"];
-    const make = made => ({ made, px: FULL, press: () => press(cover, made, seed) });
+    const make = made => { let sharp = null; const o = { made, px: FULL, quick: () => press(cover, made, seed, QUICK, { first: true, wanted: () => choices[pick] === o }),
+      press: () => sharp ||= press(cover, made, seed, FULL, { wanted: () => choices[pick] === o }).finally(() => { sharp = null; }) }; return o; };
     const before = designed?.cover; if (before) setTimeout(() => giveBack(before), 30e3);
     designed = { id: song.id, cover, designs: [...order, ...STYLES.filter(s => !order.includes(s))].map(s => make(s + ":0")), make, colors: [base, ...inks], small: made => press(cover, made, seed, 144) }; return designed.designs;
   }
@@ -1074,12 +1086,19 @@
   let onDisc = null, discOf = "";
   const late = () => !!onDisc && discOf !== readSong()?.id;
   const takeOff = () => { onDisc = null; };
-  function paint(src) { if (shown && shown !== src) giveBack(shown); shown = src; disc.dataset.photo = ++photos; draw(); }
+  function paint(src) { if (shown && shown !== src) giveBack(shown); shown = src; draw(); }
   function draw() { dctx.imageSmoothingQuality = "high"; dctx.clearRect(0, 0, disc.width, disc.height); if (shown) dctx.drawImage(shown, 0, 0, disc.width, disc.height); }
   // As many pixels as the screen shows, so the photo is scaled once and stays sharp while turning
   function fit(width) { const n = Math.min(FULL, Math.max(200, Math.round(width * devicePixelRatio))); if (Math.abs(n - disc.width) > 2) { disc.width = disc.height = n; draw(); } }
   const text = () => ui?.refresh();
-  async function showChoice() { const c = choices[pick]; if (!c) return; const mine = job; c.url ||= await c.press(); const i = await rvLoadArtwork(c.url); if (!i) throw new Error("image"); if (late()) await ui.putAway(); if (mine === job && c === choices[pick]) { paint(i); onDisc = c; discOf = song.id; text(); } else giveBack(i); }
+  // A made-up record takes a second or more to draw at full size, so a smaller picture of it shows until then
+  async function showChoice() {
+    const c = choices[pick]; if (!c) return; const mine = job, still = () => mine === job && c === choices[pick];
+    const putOn = async i => { if (late()) await ui.putAway(); if (still()) { paint(i); if (onDisc !== c) disc.dataset.photo = ++photos; onDisc = c; discOf = song.id; text(); } else giveBack(i); };
+    if (c.quick && !c.url && onDisc !== c) { const i = await c.quick().catch(() => null); if (i) await putOn(i); if (!still()) return; }
+    try { c.url ||= await c.press(); } catch (e) { if (still()) throw e; return; }
+    const i = await rvLoadArtwork(c.url); if (!i) throw new Error("image"); await putOn(i);
+  }
   const nothing = () => ls.get("token") ? "No photo of this record found. You can add your own." : "No photo of this record found. Adding a Discogs token finds many more, or use your own photo.";
   const showNone = why => { note = why; if (onDisc && !late() && age(onDisc) >= SIX_HOURS) takeOff(); text(); };
 
@@ -4231,7 +4250,7 @@ function createSpinylUI(engine) {
     getHistory: () => JSON.parse(ls.get("log") || "[]").join("\n  ") || "none yet",
     getSearch: () => `${lastLog?.of || "-"}: ${lastLog && summary(lastLog) || "nothing new looked up"}${[...(lastLog?.looked || [])].map(([id, r]) => `\n  ${id} [${r.format.slice(0, 70)}] ${r.all} photos: ${r.photos.join(", ") || "none looks like a record"}`).join("")}\n  shown: ${choices[pick]?.from?.join(" photo ") || choices[pick]?.made || "-"}`,
     getState: () => { const c = choices[pick], real = choices.find(o => !o.made); return {
-      source: c?.url ? kindOf(c) : "none", onDisc: onDisc ? kindOf(onDisc) : "none", late: late(), discogsUrl: discogsLink(onDisc), note: c?.made && away ? "The photo of the real record can't be loaded right now. This made-up one fills in until it can." : c?.made ? (real ? `A real record was found${real.wrong ? ", but only with a picture that isn't the cover's" : real.dark ? " in black" : ", but in colors that don't match the cover"}. This one is a made-up design from the cover.` : "This record is a made-up design from the album cover. " + nothing()) : c?.drawn ? "The label is a photo of the real one. The black vinyl around it is drawn, because no good photo of the whole record was found." : c ? "" : note,
+      source: c?.url || (c && c === onDisc) ? kindOf(c) : "none", onDisc: onDisc ? kindOf(onDisc) : "none", late: late(), discogsUrl: discogsLink(onDisc), note: c?.made && away ? "The photo of the real record can't be loaded right now. This made-up one fills in until it can." : c?.made ? (real ? `A real record was found${real.wrong ? ", but only with a picture that isn't the cover's" : real.dark ? " in black" : ", but in colors that don't match the cover"}. This one is a made-up design from the cover.` : "This record is a made-up design from the album cover. " + nothing()) : c?.drawn ? "The label is a photo of the real one. The black vinyl around it is drawn, because no good photo of the whole record was found." : c ? "" : note,
       canTryAnother: choices.filter(o => !o.made).length > (c?.made ? 0 : 1), searching: !!song && !c?.own && searches.has(song.id), black: !!real?.dark, real: !!real, px: c?.px, find: song && `https://www.google.com/search?${new URLSearchParams({ q: `${song.artist} ${clean(song.album)} vinyl record disc`, udm: 2, tbs: "isz:l" })}`, crackle: crackOn, savesDownloads: savesDownloads(), hasToken: !!ls.get("token") }; },
     onShown: () => { wake(); update(!song); },
     // Switched off or on in the menu
