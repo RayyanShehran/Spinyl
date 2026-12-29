@@ -45,6 +45,8 @@ npm test              # all five parts
 
 - Spotify's class names change with most releases. Use ids, `data-testid` and what an element looks like. After a Spotify update, look at `RV_SURFACES` and `RV_COVER_MARKERS` first.
 - The music may play on a phone, with Spotify on the laptop as its remote. State comes back about a second late and orders can cross, so send one order when the hand lets go, and read the time with `songTime()`, not `getProgress()`. Part 5 tests this.
+- While Spotify changes its cover the record is held (`holdStill()` to `watchChange()`). Nothing may change the layout then: lyrics that come or go wait for the end, and the record, lyrics and name move together. The next cover can wait beside the view before it slides in, so check `inView()`. Moving the record to another part of the page needs its transitions off, and `glide()` for the movement.
+- Don't use `toBlob()` for something that is shown at a song change: it waits for idle moments, a second or more.
 - The mock page misses real problems, so say when a change wasn't tried in the real Spotify.
 - Worker code is passed as text (`${findDisc}` and so on). A new helper has to be added to that list.
 - Raising the number in the keys `dg16`, `ca16` or `pick10` deletes everyone's saved records.
