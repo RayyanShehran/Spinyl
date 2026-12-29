@@ -2,7 +2,7 @@
 
 Background for working on Spinyl's code: what it is, how it is put together, what has been decided and what tends to go wrong. Installing and using it is covered in [README.md](README.md). When this file and the code disagree, the code is right, so please fix this file.
 
-Last checked against the code: 2026-12-29.
+**Keep this file current.** Every pull request that changes something described here (files, build and tests, how it works, what is saved, a decision, a known problem) updates this file in the same pull request. Replace what is no longer true instead of adding a note about the change. Fixes that change nothing described here don't need an edit.
 
 ## What it is
 
