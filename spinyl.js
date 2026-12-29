@@ -7,7 +7,7 @@
   if (!S || !S.Player || !S.Player.data || !S.Platform || !document.body) { setTimeout(spinyl, 300); return; }
   if (window.__realVinyl) return;
 
-  const VERSION = "f96461e";
+  const VERSION = "13065f7";
   const LEFT_OUT = ""; // only tools/memory-test.ps1 fills this in: parts that stay off, to see what each one costs
   // The add-on was called Real Vinyl at first. Its stored settings and records keep that name, so nothing is lost, and so does the
   // mark on the page, so an old copy and a new one never run together.
@@ -1823,7 +1823,9 @@ function rvPaintBackground(cover, record) {
 async function rvAsPicture(canvas) {
   const img = new Image();
   img.alt = "";
-  const address = URL.createObjectURL(await new Promise((done) => canvas.toBlob(done, "image/png")));
+  // Not toBlob: that waits for idle moments, a second or more while songs change, and the background fell songs behind
+  const bytes = Uint8Array.from(atob(canvas.toDataURL("image/jpeg", 1).split(",")[1]), (c) => c.charCodeAt(0));
+  const address = URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
   img.src = address;
   await img.decode().catch(() => {});
   URL.revokeObjectURL(address);
@@ -2670,7 +2672,7 @@ function createSpinylUI(engine) {
   title.append(document.createElement("b"), document.createElement("span"));
   let bare = null; // { root, hushed, still }
   /* The lyrics, beside the record. They come from Spotify itself, through the engine. */
-  const words = { box: document.createElement("div"), of: "", lines: null, shown: false, at: -1, time: 0, handsOff: 0 }; // lines: null while loading, [] if there are none
+  const words = { box: document.createElement("div"), of: "", lines: null, shown: false, at: -1, time: 0, handsOff: 0, asked: 0 }; // lines: null while loading, [] if there are none
   words.box.className = "rv-lyrics";
   // The record moves aside once there are lyrics, and stays there while those of the next song are loading
   const wanted = () => lyricsOn && mounted?.surface === "fullscreen" && (words.lines ? words.lines.length > 0 : words.shown);
@@ -2705,10 +2707,14 @@ function createSpinylUI(engine) {
       words.box.append(p);
     }
     words.box.scrollTop = 0;
-    if (!words.lines.length && lyricsOn && mounted?.surface === "fullscreen" && !retry) Spicetify.showNotification?.(found ? "Spotify has no lyrics for this song." : "The lyrics can't be loaded right now.");
+    if (performance.now() < words.asked && !retry) sayNone();
     showLyrics();
   }
-  let changing = false; // see change
+  // Only said right after they were opened, not at every song without any
+  function sayNone() {
+    if (words.lines?.length === 0 && lyricsOn && mounted?.surface === "fullscreen") Spicetify.showNotification?.(words.failed ? "The lyrics can't be loaded right now." : "Spotify has no lyrics for this song.");
+  }
+  let changing = false; // see change and mount
   let titleRoom = "";
   let titleMove = null; // the song's name fading out, to come back in its other place
   function moveTitle(below, room) {
@@ -2780,6 +2786,8 @@ function createSpinylUI(engine) {
     if (lyricsOn) readLyrics();
     const on = wanted();
     lyricsButton.setAttribute("aria-pressed", String(lyricsOn));
+    // While Spotify changes its cover the record can't go anywhere yet. The lyrics, the name and the record all move together after that.
+    if (holding && on !== words.shown) return;
     const edge = on && !!bare && !spread() && lyricsLook === "edge";
     if (on) {
       if (words.box.parentElement !== mounted.root) mounted.root.append(words.box), (words.at = -1);
@@ -2835,8 +2843,10 @@ function createSpinylUI(engine) {
   }, { passive: true });
   function toggleLyrics() {
     lyricsOn = !lyricsOn;
+    words.asked = lyricsOn ? performance.now() + 5000 : 0;
     store.set("lyrics", lyricsOn ? "on" : "off");
     change();
+    sayNone(); // known already
   }
   lyricsButton.addEventListener("click", toggleLyrics);
   document.addEventListener("keydown", (e) => {
@@ -2875,7 +2885,7 @@ function createSpinylUI(engine) {
   function hushBars(on = bare) {
     const room = lyricsRoom();
     const hush = (el, depth) => {
-      if (el.matches(OURS) || on.hushed.has(el)) return;
+      if (el.matches(OURS) || on.hushed.has(el) || el.matches("[data-rv-cover]")) return;
       const r = el.getBoundingClientRect();
       const low = r.height < innerHeight * 0.3;
       if (/lyric/i.test(`${el.dataset.testid} ${el.getAttribute("class")}`)) return;
@@ -2887,6 +2897,8 @@ function createSpinylUI(engine) {
         el.setAttribute("data-rv-hush", "");
       } else if (depth && (!low || !r.width || !r.height) && !/auto|scroll/.test(getComputedStyle(el).overflowY)) for (const c of el.children) hush(c, depth - 1);
     };
+    // Between two covers Spotify brings its own name of the song back, with the new cover's part of the page
+    if (holding) for (const el of holding.root.children) hush(el, 12);
     // Beside the controls nothing outside of Spotify's own page
     for (let el = mounted.host; el.parentElement && el.parentElement !== document.body && (bare || el !== mounted.root); el = el.parentElement)
       for (const other of el.parentElement.children) if (other !== el) hush(other, 5);
@@ -3149,12 +3161,19 @@ function createSpinylUI(engine) {
   let left = new Set(); // pictures of the last song that Spotify may still be fading out over the new one
   let holding = null; // while Spotify changes its cover, see holdStill
   let lastBox = null; // where the record was last on screen
+  let lastSpot = null; // the same as spotOf tells it
+  let goal = null; // where the record was going by then, or is
   let moving = false; // Spotify is still sliding its cover in
   let placedAt = ""; // where the cover was when the record was placed
   const spots = new Map(); // where the record sits on the cover, per view, in cover widths
   const coverAt = () => {
     const r = mounted.img.getBoundingClientRect();
     return [r.left, r.top, r.width].map(Math.round).join();
+  };
+  // Whether the cover is in its place, and not still beside the view
+  const inView = (img, root) => {
+    const [r, v] = [img, root].map((el) => el.getBoundingClientRect());
+    return r.left >= v.left - 1 && r.right <= v.right + 1;
   };
   // Follows the cover until it has come to rest inside the view
   function settle() {
@@ -3166,9 +3185,7 @@ function createSpinylUI(engine) {
     const look = () => {
       if (!moving || mounted?.img !== img || holding) return void (moving = false);
       const now = coverAt();
-      const [r, v] = [img, root].map((el) => el.getBoundingClientRect());
-      const inside = r.left >= v.left - 1 && r.right <= v.right + 1;
-      still = now === at && inside ? still + 1 : 0;
+      still = now === at && inView(img, root) ? still + 1 : 0;
       at = now;
       if (still < 8 && performance.now() < until) return void requestAnimationFrame(look);
       moving = false;
@@ -3197,9 +3214,11 @@ function createSpinylUI(engine) {
     if ((shown || beside) && !moving) spots.set(key, { x: (box.left - a.left) / a.width, y: (box.top - a.top) / a.width, w: box.width / a.width, h: box.height / a.width, side: (box.side || 0) / a.width });
     placedAt = coverAt();
     if (beside && words.box.isConnected) layWords(); // also while the side panel opens or is made wider
+    if (inView(img, root)) goal = { left: box.left - (box.side || 0), top: box.top };
     const side = box.side || 0; // room for the shadow; what is past it is cut off, or the panel would scroll sideways
     if (smooth === true) {
       if (from?.width) {
+        gliding?.cancel();
         overlay.classList.remove("rv-smooth");
         overlay.style.transition = "none"; // also ends a movement that is still going on
         const now = overlay.getBoundingClientRect();
@@ -3212,6 +3231,7 @@ function createSpinylUI(engine) {
       overlay.classList.add("rv-smooth");
       clearTimeout(smoothTimer);
       smoothTimer = setTimeout(() => overlay.classList.remove("rv-smooth"), 700);
+      followMove();
       overlay.offsetWidth; // start from where it is now
     }
     // Layout pixels, in case Spotify is mid-way through a scale animation.
@@ -3347,8 +3367,14 @@ function createSpinylUI(engine) {
     dress(hasRecord() || words.shown);
     host.append(overlay);
     moving = true;
-    applyClean();
-    place(!!glideFrom, glideFrom);
+    changing ||= "song"; // the lyrics don't place the record by themselves then
+    try {
+      applyClean();
+    } finally {
+      if (changing === "song") changing = false;
+    }
+    place();
+    if (glideFrom) glide(glideFrom);
     glideFrom = null;
     if (hasRecord() || words.shown) clearCard(img); // not only once the cover has come to rest
     showSong(true); // the name and the cover are the new ones from here on
@@ -3364,24 +3390,75 @@ function createSpinylUI(engine) {
   let coverSize = 0;
   const noteBox = () => {
     // Without Spotify's cover the space around it has already collapsed
-    if (mounted && !holding && overlay.isConnected && mounted.img.isConnected && mounted.img.offsetWidth) (lastBox = overlay.getBoundingClientRect()), (coverSize = mounted.img.offsetWidth);
+    if (!mounted || holding || !overlay.isConnected || !mounted.img.isConnected || !mounted.img.offsetWidth) return;
+    if (lastBox?.width && !inView(mounted.img, mounted.root)) return; // the cover is leaving already, and the record with it
+    lastBox = overlay.getBoundingClientRect();
+    lastSpot = spotOf();
+    coverSize = mounted.img.offsetWidth;
   };
+  const onItsWay = () => !!gliding || overlay.classList.contains("rv-smooth");
+  /* Spotify can take its cover away in the middle of a movement: then it goes on from what was seen last */
+  let following = false;
+  function followMove() {
+    if (following) return;
+    following = true;
+    const look = () => {
+      following = !!mounted && !holding && onItsWay();
+      if (following) noteBox(), requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  }
+  /* Where the record is, or the cover in its place: its left side, its middle line and its size */
+  const spotOf = () => {
+    const seen = (waiting() || overlay.classList.contains("rv-both") ? sleeve : record).getBoundingClientRect();
+    const r = seen.width ? seen : overlay.getBoundingClientRect(); // neither is shown without a record
+    return { left: r.left, y: r.top + r.height / 2, size: r.height };
+  };
+  /* Lets it go from another spot to where it has been placed. An animation of its own, so it is seen from the first frame on, and
+   * goes on when the record is moved to another part of the page. */
+  let gliding = null;
+  function glide(from) {
+    gliding?.cancel();
+    gliding = null;
+    const to = spotOf();
+    if (!from?.size || !to.size || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (Math.hypot(from.left - to.left, from.y - to.y) < 3 && Math.abs(from.size - to.size) < 3) return;
+    const box = overlay.getBoundingClientRect();
+    const k = overlay.offsetHeight / (box.height || 1);
+    const origin = `${(to.left - box.left) * k}px ${(to.y - box.top) * k}px`;
+    const move = (gliding = overlay.animate([
+      { transformOrigin: origin, transform: `translate(${(from.left - to.left) * k}px, ${(from.y - to.y) * k}px) scale(${from.size / to.size})` },
+      { transformOrigin: origin, transform: "none" },
+    ], { duration: 550, easing: "cubic-bezier(.3, 0, .1, 1)" }));
+    move.onfinish = move.oncancel = () => gliding === move && (gliding = null);
+    followMove();
+  }
   function holdStill(ms, atLeast = 0) {
     if (!mounted || (!hasRecord() && !words.shown) || !isOpen()) return;
     const now = performance.now();
     if (holding) {
+      holding.since = now;
       holding.until = Math.max(holding.until, now + ms);
       holding.from = Math.max(holding.from, now + atLeast);
       return;
     }
     noteBox();
     if (!lastBox?.width) return;
-    holding = { until: now + ms, from: now + atLeast, long: 0, veiled: new Set(), still: 0, img: null, at: "", words: words.shown, size: mounted.img.offsetWidth || coverSize, root: mounted.root };
+    const from = onItsWay() && goal && lastSpot;
+    gliding?.cancel();
+    holding = { since: now, until: now + ms, from: now + atLeast, long: 0, veiled: new Set(), still: 0, img: null, at: "", size: mounted.img.offsetWidth || coverSize, root: mounted.root };
     document.documentElement.setAttribute("data-rv-held", "");
+    // At once: its place counts from another part of the page now, and a transition would start far off the screen
+    overlay.classList.remove("rv-smooth");
+    overlay.style.transition = "none";
     mounted.root.append(overlay);
     const b = overlay.getBoundingClientRect();
-    overlay.style.left = `${parseFloat(overlay.style.left) + lastBox.left - b.left}px`;
-    overlay.style.top = `${parseFloat(overlay.style.top) + lastBox.top - b.top}px`;
+    const to = from ? { left: goal.left + (parseFloat(getComputedStyle(overlay).translate) || 0), top: goal.top } : lastBox;
+    overlay.style.left = `${parseFloat(overlay.style.left) + to.left - b.left}px`;
+    overlay.style.top = `${parseFloat(overlay.style.top) + to.top - b.top}px`;
+    overlay.offsetWidth;
+    overlay.style.transition = "";
+    if (from) glide(from), holdLonger(); // a movement that has begun is finished
     requestAnimationFrame(() => guarded(watchChange));
   }
   /* Whether Spotify shows something else in the cover's place, such as the lyrics, a video or the queue. Then the record has to go
@@ -3400,7 +3477,7 @@ function createSpinylUI(engine) {
     }
     return false;
   }
-  let glideFrom = null; // where the record was, if the lyrics came or went while it was held
+  let glideFrom = null; // where the record was, if it has to go elsewhere on the new cover
   const veil = (img) => {
     const list = holding?.veiled || left;
     if (!list.has(img)) list.add(img), img.setAttribute("data-rv-cover", "");
@@ -3439,13 +3516,18 @@ function createSpinylUI(engine) {
     if (!h || !mounted) return;
     const now = performance.now();
     const { found: any, meant: found } = coverNow();
+    const moveOn = (next) => {
+      if (mounted.surface === "fullscreen" && next?.root === mounted.root) glideFrom = spotOf();
+      unmount(next);
+      sync();
+    };
     // Spotify can take seconds to bring its cover. Until it's there the record stays where it is, or the last cover shows once more.
     if ((now > h.until && !(now < h.long && !otherView())) || !isOpen() || (!found && otherView())) {
-      unmount(any);
-      return sync();
+      return moveOn(any);
     }
     if (!overlay.isConnected) mounted.root.append(overlay);
     clearCards();
+    if (bare) hushBars();
     if (found) {
       veil(found.img);
       let opacity = 1;
@@ -3454,10 +3536,9 @@ function createSpinylUI(engine) {
       const at = [r.left, r.top, r.width].map(Math.round) + (opacity > 0.99 ? "" : opacity);
       h.still = h.img === found.img && h.at === at && opacity > 0.99 ? h.still + 1 : 0;
       Object.assign(h, { img: found.img, at });
-      if (h.still >= 3 && now > h.from && !turn) {
-        if (h.words !== words.shown) glideFrom = overlay.getBoundingClientRect();
-        unmount(found);
-        sync();
+      // The next cover can wait beside the view for a while before it slides in
+      if (h.still >= 3 && now > h.from && !turn && (inView(found.img, found.root) || now > h.since + 3000)) {
+        moveOn(found);
         return clearLeft(now + 2000);
       }
     }
@@ -3541,7 +3622,7 @@ function createSpinylUI(engine) {
   const watcher = new MutationObserver((list) => {
     if (list.some((m) => !overlay.contains(m.target) && !menu?.contains(m.target) && !backdrop.contains(m.target) && !title.contains(m.target) && !setup?.contains(m.target)) && (holding || concerns(list))) {
       const found = holding && coverNow().meant;
-      if (holding && (hasRecord() || words.shown)) clearCards(); // at once, so the cover never shows
+      if (holding && (hasRecord() || words.shown)) clearCards(), bare && hushBars(); // at once, so neither the cover nor the name shows
       if (found && (hasRecord() || words.shown)) veil(found.img);
       queueSync();
     }
@@ -4172,7 +4253,7 @@ function createSpinylUI(engine) {
     showSetup();
   }
 
-  Spicetify.Player.addEventListener("songchange", () => { if (scrub?.on) endScrub(false); held = aim = null; changedAt = performance.now(); if (words.shown) readLyrics(); holdStill(1500, 300); if (holding) holding.long = changedAt + 8000; awaitSong(); tick(); queueSync(); });
+  Spicetify.Player.addEventListener("songchange", () => { if (scrub?.on) endScrub(false); held = aim = null; changedAt = performance.now(); if (words.shown || (lyricsOn && mounted?.surface === "fullscreen")) readLyrics(); holdStill(1500, 300); if (holding) holding.long = changedAt + 8000; awaitSong(); tick(); queueSync(); });
   Spicetify.Player.addEventListener("onplaypause", tick);
   Spicetify.Player.addEventListener("onprogress", tick);
   const watch = () => watcher.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["src", "aria-hidden", "inert"] });
