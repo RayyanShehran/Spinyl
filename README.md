@@ -74,7 +74,7 @@ The token is stored on your computer and sent only to Discogs. Don't share it or
 - **Click the record** to see it next to its album cover. Click again to go back.
 - **Full screen** shows only the record, the song and the album. Press **Esc**, or the second button beside the record, to get Spotify's controls back. The button hides them again, and another Esc leaves full screen.
 - **Volume knob:** in full screen, turn the knob in front of the tonearm, or scroll over the record. Click the knob to mute, and click again to go back. It is Spotify's own volume. With Spotify's controls showing, use Spotify's slider.
-- **Lyrics:** in full screen, press **L** or the third button beside the record to see the lyrics next to it. Click a line to jump there, or scroll through them. Press **L** again to go back. With Spotify's controls showing, the lyrics stay inside its own page, so a side panel such as the friends list stays visible. If the album cover is showing beside the record, it stays there wherever there is room.
+- **Lyrics:** in full screen, press **L** or the third button beside the record to see the lyrics next to it. Click a line to jump there, or scroll through them. Press **L** again to go back. With Spotify's controls showing, the lyrics stay inside its own page, so a side panel such as the friends list stays visible. Click the record to go through three looks: the whole record, a larger one partly off the screen with larger lyrics, and the record with its album cover. The one with the cover is left out where there is no room for it, for example next to a wide side panel.
 
 Hover over the record and open the **…** menu, or press **Alt+V** anywhere in Spotify:
 
@@ -91,7 +91,6 @@ Hover over the record and open the **…** menu, or press **Alt+V** anywhere in 
 | Tonearm | Silver, graphite or off |
 | Volume knob | Shows the volume knob in full screen |
 | Album color background | Colors the background from the album cover |
-| Lyrics layout | How full screen shows the lyrics: **Whole vinyl** beside them, or a **Big vinyl** partly off the screen with larger lyrics |
 | Discogs token | Adds or changes your token |
 | Show a made-up record | Shows a makeshift record in place of the real one. It's there for every album with a photo of a real record, whatever its color. Your choice is remembered for this album |
 | Show the real record | Goes back to the real one. It appears whenever a makeshift record is shown although a real one was found, and is called **Show the real black record** if that one is black |
