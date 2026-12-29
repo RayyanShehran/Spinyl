@@ -172,7 +172,7 @@ For anything else, choose **Copy problem report** in the menu and add it to a [n
 
 ## Change the code
 
-Read [CONTEXT.md](CONTEXT.md) first: how the code works, what has been decided and what tends to go wrong. Update it in the same pull request when your change affects it.
+[CLAUDE.md](CLAUDE.md) sums up how the code works, what has been decided and what tends to go wrong. Update it in the same pull request when your change affects it.
 
 `tools/memory-test.ps1` measures Spotify's memory while songs are skipped, with parts of Spinyl switched off one by one (Windows, about 15 minutes, restarts Spotify several times).
 
