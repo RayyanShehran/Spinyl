@@ -986,6 +986,7 @@ img[data-rv-cover] { opacity: 0 !important; }
 .rv-lyrics button:focus { outline: none; }
 .rv-lyrics p { margin: 2em 0 0; font-size: 14px; opacity: .6; }
 
+.rv-shade { position: fixed; inset: 0; z-index: 9999; -webkit-app-region: no-drag; }
 .rv-menu { position: fixed; z-index: 10000; width: 248px; padding: 4px; border-radius: 4px; box-sizing: border-box;
   background: #282828; color: #eaeaea; box-shadow: 0 16px 24px rgb(0 0 0 / .3), 0 6px 8px rgb(0 0 0 / .2);
   font-size: 14px; line-height: 20px; }
@@ -1590,7 +1591,7 @@ function createSpinylUI(engine) {
     return at(edge ? w * 0.33 - size : w * 0.27 - size / 2, size, size, size * RV_ARM_SPILL);
   }
 
-  const OURS = ".rv-bg, .rv-credit, .rv-title, .rv-lyrics, .rv-overlay, .rv-menu, script, style, link";
+  const OURS = ".rv-bg, .rv-credit, .rv-title, .rv-lyrics, .rv-overlay, .rv-menu, .rv-shade, script, style, link";
   /* What Spotify shows along the top and the bottom, beside the cover's own part of the page. Lyrics are taller, so they stay. */
   let pane = null; // like bare, while the lyrics are open with Spotify's controls: only its own page below the cover is hidden
   function hushBars(on = bare) {
@@ -2379,16 +2380,26 @@ function createSpinylUI(engine) {
   }
 
   /* ---- menu ---- */
+  /* Lies over everything but the menu. A click there only closes the menu, also where Spotify would keep the click
+   * for itself or the window would be moved by it. */
+  const shade = document.createElement("div");
+  shade.className = "rv-shade";
+  const OUTSIDE = ["pointerdown", "mousedown", "click", "dblclick", "contextmenu"];
   function closeMenu(returnFocus) {
     if (!menu) return;
     menu.remove();
+    shade.remove();
     menu = null;
     more.setAttribute("aria-expanded", "false");
-    document.removeEventListener("pointerdown", onOutside, true);
+    for (const type of OUTSIDE) removeEventListener(type, onOutside, true);
     if (returnFocus) more.focus();
   }
   function onOutside(e) {
-    if (!menu.contains(e.target) && !more.contains(e.target)) closeMenu();
+    if (e.target === shade) {
+      e.stopPropagation();
+      e.preventDefault();
+      if (e.type === "click" || e.type === "contextmenu") closeMenu();
+    } else if (e.type === "pointerdown" && !menu.contains(e.target) && !more.contains(e.target)) closeMenu();
   }
 
   function openMenu(anchor, startAtToken) {
@@ -2493,7 +2504,7 @@ function createSpinylUI(engine) {
     }
 
     const layer = document.fullscreenElement || document.body;
-    layer.append(menu);
+    layer.append(shade, menu);
     const box = anchor?.getBoundingClientRect() || { left: innerWidth - 272, bottom: 64, top: 64 };
     const position = () => {
       menu.style.left = `${Math.max(8, Math.min(box.left, innerWidth - menu.offsetWidth - 8))}px`;
@@ -2502,7 +2513,7 @@ function createSpinylUI(engine) {
     position();
     more.setAttribute("aria-expanded", "true");
     menu.querySelector("button").focus({ preventScroll: true });
-    document.addEventListener("pointerdown", onOutside, true);
+    for (const type of OUTSIDE) addEventListener(type, onOutside, true);
     menu.addEventListener("keydown", (e) => {
       // Spotify has shortcuts on the space bar, arrows and letters.
       e.stopPropagation();
