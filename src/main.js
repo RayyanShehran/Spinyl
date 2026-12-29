@@ -1090,7 +1090,7 @@
     letGo: speed => { inHand = false; vel = Math.max(-1100, Math.min(1100, speed)); flick = Math.abs(vel) > 150; wake(); },
     getAngle: angle,
     push: by => { owed += by; wake(); },
-    expect: on => { soon = { on, until: performance.now() + 800 }; wake(); },
+    expect: (on, ms = 800) => { soon = { on, until: performance.now() + ms }; wake(); },
     getTimes: () => `${(lastLog?.took || []).map(t => t.join(" ")).join(", ") || "-"}${Object.values(servers).some(n => n <= -3) ? ", photos through the proxy" : ""}`,
     getHistory: () => JSON.parse(ls.get("log") || "[]").join("\n  ") || "none yet",
     getSearch: () => `${lastLog?.of || "-"}: ${lastLog && summary(lastLog) || "nothing new looked up"}${[...(lastLog?.looked || [])].map(([id, r]) => `\n  ${id} [${r.format.slice(0, 70)}] ${r.all} photos: ${r.photos.join(", ") || "none looks like a record"}`).join("")}\n  shown: ${choices[pick]?.from?.join(" photo ") || choices[pick]?.made || "-"}`,

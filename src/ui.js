@@ -8,7 +8,7 @@
  * engine = {
  *   element           the canvas that shows the record
  *   grab(), turn(degrees), letGo(degrees per second)   the record in the user's hand
- *   expect(playing)   play or pause was just asked for
+ *   expect(playing, ms)   play or pause was just asked for. Taken as done for that long (0.8 s)
  *   push(degrees)     turns the record smoothly while the arm is moved
  *   fit(width)        the record is now this wide on the page
  *   settings          { get(key), set(key, text) }
@@ -1086,6 +1086,45 @@ function createSpinylUI(engine) {
   sleeve.alt = "";
   sleeve.draggable = false;
   const clock = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
+  /* The music may play on a phone or a speaker, with Spotify here as its remote control. Then Spotify hears of everything about
+   * a second late, and orders sent close together can cross. So the hand gives one order there, when it lets go. */
+  const isHere = () => { // undefined: not known
+    try { return Spicetify.Platform.ConnectAPI.getActiveDevice().isLocal; } catch {}
+  };
+  const elsewhere = () => isHere() === false;
+  /* If that isn't known, the arm pauses as here, and a phone drops a play that comes before Spotify knows of the pause. So it is asked for again. */
+  let asks = [];
+  const stopAsking = () => (asks.forEach(clearTimeout), (asks = []));
+  const askAgain = () => {
+    stopAsking();
+    if (isHere() === undefined) asks = [900, 2000, 3100].map((ms) => setTimeout(() => Spicetify.Player.isPlaying() || Spicetify.Player.play(), ms));
+  };
+  for (const type of ["pointerdown", "keydown"]) document.addEventListener(type, stopAsking, true); // a pause by the user's own hand stays
+  const LATE = 2500; // what it may take there
+  /* Where the song is, as Spotify itself works it out: it stands still while loading. Spicetify's getProgress() runs on. */
+  const toldTime = () => {
+    const player = Spicetify.Player;
+    const s = player.origin?._state;
+    if (!Number.isFinite(s?.positionAsOfTimestamp) || !Number.isFinite(s.timestamp)) return player.getProgress();
+    const gone = s.isPaused || s.isBuffering ? 0 : (Date.now() - s.timestamp) * (s.speed || 1);
+    return Math.max(0, Math.min(s.positionAsOfTimestamp + gone, s.duration || Infinity));
+  };
+  /* The same, but after a jump asked for here already the new place, until Spotify is there too */
+  let aim = null; // { from, to, at }
+  const songTime = () => {
+    const told = toldTime();
+    if (!aim) return told;
+    const since = performance.now() - aim.at;
+    const gone = Spicetify.Player.isPlaying() ? since : 0;
+    if (since > 4000 || Math.abs(told - aim.to - gone) <= Math.abs(told - aim.from - gone)) return (aim = null), told;
+    return Math.min(aim.to + gone, Spicetify.Player.getDuration() || Infinity);
+  };
+  const jumpTo = (to) => {
+    aim = { from: toldTime(), to, at: performance.now() };
+    Spicetify.Player.seek(to);
+  };
+  // Whether it plays, or will as soon as what was last asked for is done
+  const plays = () => (held ? held.progress !== null : Spicetify.Player.isPlaying());
   /* Spotify's own progress bar follows the hand. It only moves when the song jumps, so the song,
    * silent meanwhile, jumps along a few times a second. */
   const live = { timer: 0, at: 0, to: 0, moved: false };
@@ -1129,42 +1168,51 @@ function createSpinylUI(engine) {
     setTimeout(() => { if (!player.isPlaying()) player.play(); }, 1200);
   };
   const tonearm = rvCreateTonearm({
-    // Lifted off the record, so it is silent until the arm is let go
+    // Lifted off the record, so it is silent until the arm is let go. On another device the song plays on meanwhile.
     onDrag(degrees, progress) {
       const player = Spicetify.Player;
       if (!lifted) {
-        lifted = { wasPlaying: player.isPlaying(), start: player.getProgress() };
-        if (lifted.wasPlaying) engine.expect(false), player.pause();
+        lifted = { wasPlaying: plays(), start: songTime(), far: elsewhere() };
+        if (lifted.wasPlaying) {
+          engine.expect(false, lifted.far ? Infinity : undefined);
+          if (!lifted.far) player.pause();
+        }
       }
       if (degrees) engine.push(degrees * RV_ARM_SPIN);
-      if (progress !== null) showPosition(armTime(progress));
+      if (progress !== null && !lifted.far) showPosition(armTime(progress));
     },
     // As with a tap on Spotify's own button. The arm lifts and swings back by itself.
     // Shown at once, as Spotify takes a moment to say so.
     onTap: () => {
       const player = Spicetify.Player;
-      const play = !player.isPlaying();
-      waitFor(play ? player.getProgress() / player.getDuration() : null);
-      engine.expect(play);
+      const play = !plays();
+      waitFor(play ? songTime() / player.getDuration() : null);
+      engine.expect(play, elsewhere() ? LATE : undefined);
       play ? player.play() : player.pause();
       tick();
     },
     getLabel: (progress, skip) => (skip ? { next: "Next song", back: "Previous song" }[skip] : progress === null ? (lifted?.wasPlaying ? "Pause" : "") : clock(progress * Spicetify.Player.getDuration())),
     onDrop(progress, cancelled, skip) {
       const player = Spicetify.Player;
-      const { wasPlaying, start } = lifted;
+      const { wasPlaying, start, far } = lifted;
       const moved = stopShowing();
       lifted = null;
+      if (far) engine.expect(cancelled || skip ? wasPlaying : progress !== null, LATE);
       if (cancelled) {
         if (moved) player.seek(start);
-        if (wasPlaying) waitFor(start / player.getDuration()), player.play();
-        return;
+        if (wasPlaying && !far) waitFor(start / player.getDuration()), player.play();
+        return far ? tick() : undefined;
       }
       if (skip) return skipSong(skip);
       waitFor(progress);
-      if (progress === null) return void (moved && player.seek(start));
-      player.seek(armTime(progress));
-      if (!player.isPlaying()) player.play();
+      if (progress === null) {
+        if (moved) player.seek(start);
+        if (far && wasPlaying) player.pause();
+        return;
+      }
+      jumpTo(armTime(progress));
+      // After a pause of ours in any case: Spotify may not have noticed that one yet, and still say that it plays
+      if (far ? !wasPlaying : wasPlaying || !player.isPlaying()) player.play(), askAgain();
     },
   });
   /* Spotify's volume, from 0 to 1 */
@@ -1259,11 +1307,11 @@ function createSpinylUI(engine) {
   const hold = (e) => {
     const player = Spicetify.Player;
     clearTimeout(scrub.timer);
-    Object.assign(scrub, { on: true, start: player.getProgress(), duration: player.getDuration(), wasPlaying: player.isPlaying() });
+    Object.assign(scrub, { on: true, start: songTime(), duration: player.getDuration(), wasPlaying: plays(), far: elsewhere() });
     held = null;
     engine.grab();
     overlay.classList.add("rv-turning");
-    if (scrub.wasPlaying) player.pause();
+    if (scrub.wasPlaying && !scrub.far) player.pause();
     showScrub(e);
   };
   const endScrub = (keep) => {
@@ -1280,10 +1328,14 @@ function createSpinylUI(engine) {
     engine.letGo(keep && performance.now() - s.last.t < 80 && s.last.free ? s.speed * RV_HAND_GAIN : 0);
     const player = Spicetify.Player;
     const jumped = stopShowing();
-    if (jumped || (keep && Math.abs(to - s.start) > 150)) player.seek(Math.round(keep ? to : s.start));
-    if (s.wasPlaying) {
+    const jump = jumped || (keep && Math.abs(to - s.start) > 150);
+    if (jump) jumpTo(Math.round(keep ? to : s.start));
+    if (s.wasPlaying && s.far) {
+      if (jump) waitFor(to / s.duration);
+    } else if (s.wasPlaying) {
       waitFor((keep ? to : s.start) / s.duration);
       player.play();
+      askAgain();
     }
     tick();
   };
@@ -1307,7 +1359,7 @@ function createSpinylUI(engine) {
     scrub.last = { a, t, free: by !== 0 };
     scrub.turned += by;
     engine.turn(by * RV_HAND_GAIN);
-    showPosition(scrubTo());
+    if (!scrub.far) showPosition(scrubTo());
     showScrub(e);
   });
   record.addEventListener("pointerup", () => endScrub(true));
@@ -1332,7 +1384,7 @@ function createSpinylUI(engine) {
   title.append(document.createElement("b"), document.createElement("span"));
   let bare = null; // { root, hushed, still }
   /* The lyrics, beside the record. They come from Spotify itself, through the engine. */
-  const words = { box: document.createElement("div"), of: "", lines: null, shown: false, at: -1, handsOff: 0 }; // lines: null while loading, [] if there are none
+  const words = { box: document.createElement("div"), of: "", lines: null, shown: false, at: -1, time: 0, handsOff: 0 }; // lines: null while loading, [] if there are none
   words.box.className = "rv-lyrics";
   // The record moves aside once there are lyrics, and stays there while those of the next song are loading
   const wanted = () => lyricsOn && mounted?.surface === "fullscreen" && (words.lines ? words.lines.length > 0 : words.shown);
@@ -1340,7 +1392,7 @@ function createSpinylUI(engine) {
     const uri = (Spicetify.Player.data?.item || Spicetify.Player.data?.track)?.uri || "";
     if (uri === words.of && !(words.failed && performance.now() > words.failed)) return;
     const retry = uri === words.of;
-    Object.assign(words, { failed: 0, of: uri, lines: null, at: -1, synced: false });
+    Object.assign(words, { failed: 0, of: uri, lines: null, at: -1, time: 0, synced: false });
     words.box.replaceChildren();
     const found = await engine.getLyrics(uri);
     if (uri !== words.of) return;
@@ -1355,7 +1407,7 @@ function createSpinylUI(engine) {
       b.textContent = l.text;
       b.disabled = !words.synced;
       b.addEventListener("click", () => {
-        Spicetify.Player.seek(l.at);
+        jumpTo(l.at);
         words.handsOff = 0;
         followSong(l.at);
       });
@@ -1467,8 +1519,12 @@ function createSpinylUI(engine) {
     }
   }
   // The line that is sung, in the middle. After scrolling by hand it waits a moment.
-  function followSong(at = Spicetify.Player.getProgress()) {
+  function followSong(to) {
     if (!words.box.isConnected || !words.synced || !words.lines?.length) return;
+    let at = to ?? songTime();
+    // Playing on another device, Spotify sets its clock right by a little now and then. The lines wait for that instead of going back.
+    if (to === undefined && at < words.time && at > words.time - 1500) at = words.time;
+    words.time = at;
     let n = -1;
     while (n + 1 < words.lines.length && words.lines[n + 1].at <= at + 150) n++;
     if (n === words.at && !words.handsOff) return;
@@ -2644,6 +2700,7 @@ function createSpinylUI(engine) {
       `last search, seconds: ${engine.getTimes()}`,
       `background: ${backdrop.isConnected ? `on, ${backdrop.children.length} layer(s)` : "off"}; still painted: ${mounted ? washes(mounted.root).map(([el, n]) => `${path(el).split(" < ")[0]} ${n}`).join(", ") || "nothing" : "-"}`,
       `lyrics: ${lyricsOn ? "on" : "off"}, ${words.lines ? `${words.lines.length} lines${words.synced ? "" : ", not timed"}` : "-"}, problem: ${engine.getLyricsProblem()}`,
+      `playing on: ${{ true: "this computer", false: "another device" }[isHere()] || "unknown"}`,
       `volume: ${Spicetify.Player.getVolume?.()}, knob ${knobOn ? "on" : "off"}`,
       `saved records: ${engine.getSaved()}`,
       `memory: ${engine.getMemory()}`,
@@ -2685,7 +2742,7 @@ function createSpinylUI(engine) {
     const player = Spicetify.Player;
     const duration = player.getDuration();
     let playing = player.isPlaying();
-    let progress = player.data?.item && duration ? player.getProgress() / duration : null;
+    let progress = player.data?.item && duration ? songTime() / duration : null;
     backdrop.classList.toggle("rv-playing", playing);
     if (scrub?.on) [progress, playing] = [scrubTo() / scrub.duration, true]; // the needle stays down
     else if (held) {
@@ -2827,7 +2884,7 @@ function createSpinylUI(engine) {
     showSetup();
   }
 
-  Spicetify.Player.addEventListener("songchange", () => { if (scrub?.on) endScrub(false); held = null; changedAt = performance.now(); if (words.shown) readLyrics(); holdStill(1500, 300); if (holding) holding.long = changedAt + 8000; awaitSong(); tick(); queueSync(); });
+  Spicetify.Player.addEventListener("songchange", () => { if (scrub?.on) endScrub(false); held = aim = null; changedAt = performance.now(); if (words.shown) readLyrics(); holdStill(1500, 300); if (holding) holding.long = changedAt + 8000; awaitSong(); tick(); queueSync(); });
   Spicetify.Player.addEventListener("onplaypause", tick);
   Spicetify.Player.addEventListener("onprogress", tick);
   const watch = () => watcher.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["src", "aria-hidden", "inert"] });

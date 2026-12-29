@@ -9,8 +9,8 @@ Single-file [Spicetify](https://spicetify.app) extension for the Spotify desktop
 ```
 npm install           # once, for the tests
 npm run build         # src/ -> spinyl.js, needs Python
-node test/test.mjs 2  # one part, 1 to 4, several minutes for some
-npm test              # all four parts
+node test/test.mjs 2  # one part, 1 to 5, several minutes for some
+npm test              # all five parts
 ```
 
 - Never edit `spinyl.js` by hand. Edit `src/`, build, and commit both: people install that file from the repo.
@@ -43,6 +43,7 @@ npm test              # all four parts
 ## Pitfalls
 
 - Spotify's class names change with most releases. Use ids, `data-testid` and what an element looks like. After a Spotify update, look at `RV_SURFACES` and `RV_COVER_MARKERS` first.
+- The music may play on a phone, with Spotify on the laptop as its remote. State comes back about a second late and orders can cross, so send one order when the hand lets go, and read the time with `songTime()`, not `getProgress()`. Part 5 tests this.
 - The mock page misses real problems, so say when a change wasn't tried in the real Spotify.
 - Worker code is passed as text (`${findDisc}` and so on). A new helper has to be added to that list.
 - Raising the number in the keys `dg16`, `ca16` or `pick10` deletes everyone's saved records.
