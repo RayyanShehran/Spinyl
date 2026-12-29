@@ -7,7 +7,7 @@
   if (!S || !S.Player || !S.Player.data || !S.Platform || !document.body) { setTimeout(spinyl, 300); return; }
   if (window.__realVinyl) return;
 
-  const VERSION = "85d546d";
+  const VERSION = "4d1acef";
   const LEFT_OUT = ""; // only tools/memory-test.ps1 fills this in: parts that stay off, to see what each one costs
   // The add-on was called Real Vinyl at first. Its stored settings and records keep that name, so nothing is lost, and so does the
   // mark on the page, so an old copy and a new one never run together.
@@ -2531,17 +2531,24 @@ function createSpinylUI(engine) {
     });
   }
   for (const el of [record, sleeve, tonearm.grip, knob.grip]) el.addEventListener("wheel", knob.onWheel, { passive: false });
-  const toggleBoth = () => {
-    if (words.shown && !coverFits()) return; // no room for the cover beside the lyrics
-    both = !both;
-    store.set("view", both ? "both" : "record");
+  /* A click on the record or its cover shows the next view: with the cover or without. Beside the lyrics there are up to three,
+   * with the cover where it fits, the whole record, and the larger one. */
+  const nextView = () => {
+    if (!words.shown) return both ? "record" : "both";
+    if (spread()) return "whole";
+    return lyricsLook === "whole" ? "edge" : coverFits() ? "both" : "whole";
+  };
+  const changeView = () => {
+    const view = nextView();
+    if (view === "whole" || view === "edge") store.set("lyrics-look", (lyricsLook = view));
+    if (!words.shown || coverFits()) store.set("view", (both = view === "both") ? "both" : "record");
     if (words.shown) {
-      showLyrics(); // they start further left without the cover
+      showLyrics(); // they start elsewhere in each
       words.box.animate({ opacity: 0, offset: 0 }, { duration: 400, delay: 300, fill: "backwards" });
     }
     place(true);
   };
-  record.addEventListener("click", toggleBoth);
+  record.addEventListener("click", changeView);
 
   /* ---- the record in the hand: holding it stops it, turning it moves through the song ---- */
   let scrub = null; // turned: degrees by the mouse
@@ -2625,12 +2632,12 @@ function createSpinylUI(engine) {
   record.addEventListener("pointercancel", () => endScrub(false));
   record.addEventListener("lostpointercapture", () => endScrub(false));
 
-  sleeve.addEventListener("click", toggleBoth);
+  sleeve.addEventListener("click", changeView);
   record.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" && e.key !== " ") return;
     e.preventDefault();
     e.stopPropagation();
-    toggleBoth();
+    changeView();
   });
   more.addEventListener("click", (e) => {
     e.preventDefault();
@@ -2706,8 +2713,6 @@ function createSpinylUI(engine) {
       words.leaving = null;
     };
   }
-  /* Whether Spotify is in a normal window, also a maximized one, instead of over the whole screen */
-  const inWindow = () => !document.fullscreenElement && !matchMedia("(display-mode: fullscreen)").matches && ((outerHeight || innerHeight) < screen.height || (outerWidth || innerWidth) < screen.width);
   /* The part of the window the lyrics and the record share: all of it, or Spotify's own pane while its controls and side panel show */
   function lyricsRoom() {
     if (bare) return { left: 0, top: 0, right: innerWidth, bottom: innerHeight, width: innerWidth, height: innerHeight };
@@ -2724,8 +2729,8 @@ function createSpinylUI(engine) {
     room.top += 56; // the name of the playlist and the buttons beside it
     return { ...room, width: room.right - room.left, height: room.bottom - room.top };
   }
-  /* Where the cover can stay with its record beside the lyrics. Not over the whole screen, where the record is larger. */
-  const coverFits = () => (bare ? inWindow() : lyricsRoom().width >= 1000);
+  /* Where there is room for the cover, its record and the lyrics */
+  const coverFits = () => !!bare || lyricsRoom().width >= 1000;
   const spread = () => both && coverFits();
   function layWords() {
     const room = lyricsRoom();
@@ -3219,7 +3224,7 @@ function createSpinylUI(engine) {
     const art = img.currentSrc || img.src;
     const track = rvCurrentTrack();
     if (sleeve.src !== art && (!rvArtId(art) || !track?.artIds.size || track.artIds.has(rvArtId(art)))) sleeve.src = art; // not the last song's
-    record.setAttribute("aria-label", beside && !coverFits() ? "The record" : both ? "Show only the record" : "Show the record with its album cover");
+    record.setAttribute("aria-label", { both: "Show the record with its album cover", record: "Show only the record", whole: "Show the whole record", edge: "Show a larger record" }[nextView()]);
   }
   // In the panel the line scrolls with the record. In full screen it is on the screen itself, as the record's layer ends beside it.
   let unplaced = false; // it came while the record was held, so its place isn't known yet
@@ -3723,12 +3728,6 @@ function createSpinylUI(engine) {
       store.set(TINT_KEY, on ? "on" : "off");
       sync();
     }, { checked: tintOn });
-    if (!(words.shown && spread())) item("Lyrics layout", () => {
-      lyricsLook = lyricsLook === "edge" ? "whole" : "edge";
-      store.set("lyrics-look", lyricsLook);
-      applyClean();
-      place(true);
-    }, { value: () => (lyricsLook === "edge" ? "Big vinyl" : "Whole vinyl") });
     line();
     }
     item("Discogs token", showToken, { keepOpen: true });
