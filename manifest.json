@@ -1,0 +1,9 @@
+{
+  "name": "Spinyl",
+  "description": "Replaces the album cover with a photo of the album's real vinyl record, spinning with the music. Drag the tonearm or turn the record to move through the song.",
+  "preview": "docs/marketplace.jpg",
+  "main": "spinyl.js",
+  "readme": "README.md",
+  "authors": [{ "name": "Rayyan Shehran", "url": "https://github.com/RayyanShehran" }],
+  "tags": ["vinyl", "album art", "lyrics", "full screen"]
+}
