@@ -28,9 +28,13 @@ Skip this if you already have it.
 iwr -useb https://raw.githubusercontent.com/spicetify/cli/main/install.ps1 | iex
 ```
 
-It asks whether you also want Spicetify Marketplace. Spinyl doesn't need it, so you can answer No. Then close PowerShell and open it again.
+It asks whether you also want Spicetify Marketplace. Answer Yes to install Spinyl from inside Spotify. Then close PowerShell and open it again.
 
-### 2. Download Spinyl
+### 2. Add Spinyl
+
+**From the Marketplace:** open **Marketplace** in Spotify, search for Spinyl under **Extensions**, install it and let Spotify reload. Then go on with step 3.
+
+**By hand, without the Marketplace:** download it first. Use one of the two ways, not both.
 
 With [Git](https://git-scm.com/download/win):
 
@@ -41,7 +45,7 @@ cd Spinyl
 
 Without Git: choose **Code > Download ZIP** at the top of this page, unzip it, and `cd` to the folder that has `spinyl.js` in it.
 
-### 3. Add it to Spotify
+Then add it to Spotify:
 
 ```powershell
 mkdir -Force "$env:APPDATA\spicetify\Extensions" | Out-Null
@@ -57,7 +61,7 @@ If the last command says that a backup already exists, run `spicetify apply` ins
 
 Spotify restarts. Play a song and open the Now Playing panel or full screen.
 
-### 4. Add a Discogs token (recommended)
+### 3. Add a Discogs token (recommended)
 
 Most record photos come from [Discogs](https://www.discogs.com), which needs a free token. Without one, only the Cover Art Archive is searched and far fewer albums get a record.
 
@@ -109,7 +113,9 @@ If no photo of the real record can be found, you get a **makeshift record**: a m
 
 ## Update
 
-If you used Git, run this in the `Spinyl` folder:
+From the Marketplace, Spinyl updates itself: Spotify loads the newest version when it starts. A new version can take about half a day to arrive.
+
+If you installed it by hand with Git, run this in the `Spinyl` folder:
 
 ```powershell
 git pull
@@ -132,10 +138,22 @@ del "$env:APPDATA\spicetify\Extensions\real-vinyl.js"
 spicetify apply
 ```
 
+### Switch to the Marketplace
+
+If you installed Spinyl by hand, take that copy out first. Otherwise the old copy can be the one that runs, and it never updates. Your token, settings, own photos and saved records stay.
+
+```powershell
+spicetify config extensions spinyl.js-
+del "$env:APPDATA\spicetify\Extensions\spinyl.js"
+spicetify apply
+```
+
+Then install it from the Marketplace.
+
 ## Turn it off or remove it
 
 - **Turn it off for now:** press Alt+V and switch off **Show the vinyl**.
-- **Remove only Spinyl** (the minus at the end removes it from the list):
+- **Remove only Spinyl:** if it came from the Marketplace, open it there and choose **Remove**. If you installed it by hand, run this (the minus at the end takes it off the list):
 
   ```powershell
   spicetify config extensions spinyl.js-

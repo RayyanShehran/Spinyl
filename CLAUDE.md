@@ -13,7 +13,7 @@ node test/test.mjs 2  # one part, 1 to 5, several minutes for some
 npm test              # all five parts
 ```
 
-- Never edit `spinyl.js` by hand. Edit `src/`, build, and commit both: people install that file from the repo.
+- Never edit `spinyl.js` by hand. Edit `src/`, build, and commit both: people install that file from the repo. The Spicetify Marketplace also loads it straight from `main` (`manifest.json`), so a merge reaches everyone within about half a day. Don't move or rename `spinyl.js`, `manifest.json` or the picture it names.
 - The tests use a mock Spotify page, made-up servers and the installed Chrome (`CHROME=<path>` for another).
 - Run only the parts a change touches. Timing checks, mostly in part 4, can fail on a busy computer: run that part alone and compare with `main` before looking for a bug.
 
